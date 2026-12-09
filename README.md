@@ -1,6 +1,6 @@
 # ILP Gallery
 
-A PySide6 gallery for images, GIFs and movies that runs on its own or inside Houdini, Maya and Nuke. It has hover-scrub thumbnails, a built-in player and fast search over JSON records.
+A PySide6 gallery for images, GIFs and movies that runs on its own or inside Houdini, Maya and Nuke, built from different data sources through an API. Its UI is built on [oui](https://github.com/ilpvfx/oui), the studio's Qt look (`ilp_gallery.gui`); the older widget (`ilp_gallery.ui`) stays until every tool has moved.
 
 ```
 ┌──────────────── ilp_gallery.core (no Qt) ───────────────┐
@@ -15,6 +15,10 @@ A PySide6 gallery for images, GIFs and movies that runs on its own or inside Hou
 │                 memory LRU        │ │ PlayerWidget, Search   │
 └───────────────────────────────────┘ └────────────────────────┘
 ilp_gallery.dcc   hosts: show(), show_maya(), Nuke panel, Houdini panel
+┌──── ilp_gallery.gui (on oui) ─────────────────────────────┐
+│ Gallery (the API)  GalleryBrowser / GalleryWindow         │
+│ GalleryGrid  Drawer  CategoryTree  DetailsPane  dcc  app  │
+└────────────────────────────────────────────────────────────┘
 ```
 
 ## Quick start
@@ -22,7 +26,7 @@ ilp_gallery.dcc   hosts: show(), show_maya(), Nuke panel, Houdini panel
 ```bash
 pip install -e ".[standalone,test]"         # or, with rez: rez-env ilp_gallery (puts python/ on PYTHONPATH)
 python examples/make_demo_library.py /tmp/gallery_demo
-ilp_gallery /tmp/gallery_demo/library.json
+ilp_gallery /tmp/gallery_demo/library.json          # the oui app; --classic: the older window
 ```
 
 Other commands:
@@ -33,7 +37,7 @@ ilp_gallery search clips.json "tag:walk -loop"        # headless search, prints 
 ilp_gallery thumbs clips.json --threads 8             # pre-generate thumbnails (e.g. on the farm)
 ```
 
-Requirements: Python 3.10+, PySide6 6.5+, and `ffmpeg`/`ffprobe` on `PATH` for movies (or set `ILP_GALLERY_FFMPEG` / `ILP_GALLERY_FFPROBE`).
+Requirements: Python 3.10+, PySide6 6.5+, oui 1.4+ (for `ilp_gallery.gui`), and `ffmpeg`/`ffprobe` on `PATH` for movies (or set `ILP_GALLERY_FFMPEG` / `ILP_GALLERY_FFPROBE`).
 
 ## JSON records
 
@@ -83,7 +87,83 @@ The importer walks `Downloaded/{3d,3dplant,atlas,surface}/<asset>/<id>.json` (ch
 
 Re-running only re-reads assets whose JSON changed. Pass `--full` to rescan everything. The scan runs on 16 threads by default (`--threads`) because the share is on the network.
 
+## The gallery on oui (`ilp_gallery.gui`)
+
+`ilp_gallery.gui` is the gallery built from [oui](https://github.com/ilpvfx/oui), the studio's Qt look: every part is oui's, so the gallery looks and behaves like any other oui tool, in Dark, Gray and Light, standalone or in a host. It needs `oui-1.4+<2`. The data side (records, data sources, the library, exporters, drag handlers, the drawer's entries, the host stores) is shared, Qt-free, with the older `ilp_gallery.ui`.
+
+```python
+import oui
+from ilp_gallery.gui import GalleryWindow, bind_state
+
+app = oui.standalone()
+window = GalleryWindow(title="Megascans", browser={"drawer": True})
+g = window.gallery                                  # the API: a Gallery
+g.add_source(MegascansSource(cache="/ice/.../megascans.json.gz"))
+g.register_exporter(ingest, label="Ingest", arg="json", default=True, sources=["megascans"])
+g.register_drag_handler(lambda items: [i.path for i in items])
+g.add_action("Open folder", open_folder)
+g.set_view_command("rez-env rv -- rv {previews}")
+bind_state(window.browser, "megascans")             # search, tree node, sizes, drawer come back
+window.show()
+app.exec()
+```
+
+### Gallery: the API
+
+`Gallery` holds the items of every source in a `GalleryLibrary` and shows them in an `oui.Rows`; the rows are the `GalleryItem`s themselves, so menus, selections and Commands hand back items.
+
+| | |
+|---|---|
+| `add_source(src)`, `load(path)`, `reload()`, `reload_source(src)`, `remove_source(name)`, `set_items(records)` | sources load in oui workers (`Rows.load`): views show oui's pending page, and its error with Retry when every source fails; one broken source is logged (`sourceFailed`) and the others show. Polled changes reach the rows as deltas. |
+| `register_exporter(fn, label, arg, batch, threaded, sources, default)` | as before; each exporter is an `oui.Command` (progress, log lines, Stop; `threaded=False` runs in the GUI thread). `export_command()` is the default one's. `command_template` adds the shell-template exporter. |
+| `add_action(label, callback, default=, icon=, shortcut=, needs_rows=, enabled=)` | a menu Command receiving the selected items. |
+| `activate()` | the double-click / Enter Command: the default action, else View, else the default exporter. |
+| `set_view_command("rv {previews}")`, `view(items)` | open items in an external player, detached; a player that fails right away is logged. |
+| `copy_paths(items)`, `copy_command(items)` | Ctrl+C, Ctrl+Shift+C. |
+| `rescan_command()` | rebuild the sources that can (`DataSource.rebuild`), then reload. |
+| `register_drag_handler(fn, replace_default, sources, hosts)`, `drag_mime(items)` | what a drag out of the grid carries. |
+| `enable_favourites(key, field=)` | a star on favourite tiles, a Favourites group, a Favourite toggle (Ctrl+D); kept per user. |
+| `set_pinned(label, ids or item -> bool, icon=, order=)` | a group at the top of the category tree (Favourites, the drawer's Assigned). |
+| `set_query(text)`, `navigate(node)`, `select(ids)`, `selected_items()`, `current_item()`, `visible_items()` | |
+| signals `logMessage`, `sourceLoaded`, `sourceFailed`, `exportFinished`, `commandsChanged`, `pinnedChanged` | |
+
+**Search** is oui's search box: every typed word must appear in the item's name, id, type label, category, description, tags or category paths, in any order and case. There is no query syntax in this UI (`tag:`, `cat:` still work in `GalleryLibrary.search` and `ilp_gallery search`).
+
+### GalleryBrowser and GalleryWindow
+
+`GalleryBrowser(gallery, filters=, media=, badges=, tile_width=, title=, tree=, favourites=, drawer=, details=)` is the body; `GalleryWindow` puts it in an `oui.Window` with the item count and the default exporter's button in the footer; `show_gallery()` opens one.
+
+- **Toolbar:** oui's search and Filters (Type, Source, Tags; `gallery_filters(extra=[...])` adds a tool's own), Reload, Rescan, grid/list toggle (Ctrl+L), and the tile-size wheel. `addToolbarLabel(text)`, `addToolbarWidget(w)`, `addToolbarCommand(cmd)` add a tool's own.
+- **Category tree:** All, pinned groups, Collections, categories, with counts for the search text. Picking a node is an ordinary oui filter: it shows in the Filters count, and Clear all goes back to All.
+- **GalleryGrid:** oui's Grid plus a tile width (90–420 px, Ctrl+scroll, the wheel), badges over the tile's corner, drag out, and made posters and filmstrips for movies, GIFs, EXRs and source thumbnails (hover scrubs). `title=` a field or `item -> str` names tiles, list rows and the drawer (e.g. a short form of a long published name); the full name stays in the tooltip.
+- **Drawer** (`drawer=True` or `{"key": "name", "title": "Clips"}`): an oui Table of chosen items, kept by name across versions, with a check per entry (enabled), outdated and missing states, Update all, Add to drawer (Ctrl+Shift+A), drops, Move up/down (Alt+arrows), `addAction`, `setCurrentKey`, a Run button for the default exporter, an Assigned group in the tree. `entriesChanged` only for edits in its UI, so a host syncs both ways without loops.
+- **Details pane:** poster and scrub (oui MediaPreview), name, type, category path, the record's `display` rows, description, tags, Favourite.
+- **UI state:** `uiState(include_drawer=)` / `setUiState(state)` / `uiStateChanged`; `bind_state(browser, key, store=None)` keeps it: in the open scene in Houdini, Maya and Nuke (following File > Open and New), per user in oui's Settings standalone; `HoudiniParmStore(node_fn, "gallery_ui_state")` for a node's own state, with `binding.restore()` when the panel shows another node.
+
+### Hosts and the app
+
+```python
+from ilp_gallery.gui import dcc
+dcc.show("/jobs/lib/clips")              # floating over the host's main window
+dcc.show(docked=True)                    # Houdini's parameters pane, Maya's right side, Nuke's Properties
+
+def clips_panel():                       # a tool's own docked gallery: a module-level function
+    window = dcc.window("Motion clips", embedded=True, sources=["/jobs/lib/clips"], state_key="clips")
+    window.gallery.register_exporter(...)
+    return window
+
+dcc.dock(clips_panel, name="my_tool_clips", title="Motion clips")
+```
+
+`ilp_gallery [library.json ...]` opens the standalone app on oui (Gallery menu: Open library, Reload, Rescan, Settings for the export command, view command and default libraries); `ilp_gallery --classic` opens the older window. `python -m ilp_gallery.gui PATH` opens a plain `GalleryWindow`.
+
+### What oui doesn't do yet
+
+The grid's tiles are a fixed 16:9 (no per-source tile aspect), there is no movie playback in the details pane (oui's MediaPreview scrubs the filmstrip), and oui tables have no drag reorder (the drawer has Move up/down). The few oui internals `GalleryGrid` needs are all in `gui/_oui_private.py`, checked at startup against the oui version.
+
 ## Search
+
+> The oui gallery's search box matches plain words; the query language below is `GalleryLibrary.search`, `ilp_gallery search` and the older window's.
 
 Words match by prefix and the search runs as you type (FTS5 with bm25 ranking; the name counts most, then tags, then categories, then everything else). If the host's `sqlite3` has no FTS5, as in Nuke's bundled Python, a pure-Python index with the same query language and ranking is used instead. `ILP_GALLERY_SEARCH=fts5|python` forces one.
 
@@ -102,9 +182,9 @@ Themes: by default the gallery matches the host (Houdini, Nuke, Maya) or uses `"
 
 The search field suggests completions for the word under the cursor (`her` offers `hero`, `tag:hero` and so on). Clicking a category or tag in the sidebar adds it to the query, or removes it if it's already there. On a 20k-item test library, indexing took about 0.3 s and each query about 8 ms.
 
-## The browser window
+## The older browser window
 
-`ilp_gallery megascans.json` opens the full tool (`GalleryBrowser`):
+`ilp_gallery --classic megascans.json` opens the older window (`ilp_gallery.ui.GalleryBrowser`):
 
 - **Category tree:** built from `assetCategories` (Surfaces › Rock › Cliff), with counts that follow the search. Search and tree combine: pick *Surfaces › Rock*, then type `moss`.
 - **Grid:** name and type under each tile.
@@ -160,6 +240,8 @@ w.set_query("cat:crowd -tag:loop")
 - Keys: `Ctrl+F` search, `Ctrl+C` copy paths, `Ctrl+wheel` tile size. In the player: `Space` play/pause, `←`/`→` step a frame, `Home` jump to the start.
 
 ## DCC hosts
+
+The oui gallery: `ilp_gallery.gui.dcc` (see above). The older widget:
 
 Set `ILP_GALLERY_LIBRARY` (one or more sources, `:`-separated) so panels open with content.
 
