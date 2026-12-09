@@ -2,7 +2,7 @@
 
 ``GalleryBrowser`` is the body, a plain widget a tool puts anywhere::
 
-    toolbar  Search · Filters · Reload
+    toolbar  Search · Filters · Reload            tile-size wheel
     grid     the gallery's items          │ details of the current item
     Log      (folded)
 
@@ -10,9 +10,10 @@
 and the item count in its footer; ``embedded=True`` for a host's panel.
 ``show_gallery`` makes and shows one.
 
-Everything is oui's: the grid is ``oui.Grid`` (phase 3 swaps in ``GalleryGrid``),
-search and filters are ``oui.ViewToolbar``'s over the gallery's ``Rows``, the menu,
-double-click and the Export button are the gallery's ``oui.Command``s.
+The grid is ``GalleryGrid``, oui's Grid with a tile size, badges, drag and made
+posters and filmstrips; search and filters are ``oui.ViewToolbar``'s over the
+gallery's ``Rows``; the menu, double-click and the Export button are the gallery's
+``oui.Command``s; the wheel is drawn from oui's tokens.
 """
 
 from __future__ import annotations
@@ -21,24 +22,30 @@ from typing import Callable
 
 import oui
 from oui.filters import Columns
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ..core.item import GalleryItem
-from .details import DetailsPane, item_media
+from .details import DetailsPane
 from .filters import gallery_filters
 from .gallery import Gallery
+from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
+from .wheel import TileSizeWheel
 
 SEARCH_PLACEHOLDER = "Search name, tags, category"
 
 
 class GalleryBrowser(QtWidgets.QWidget):
-    """A gallery's items in an oui Grid, with search, filters, details and a log.
+    """A gallery's items in a GalleryGrid, with search, filters, tile size, details
+    and a log.
 
     Args:
         gallery: The Gallery shown; a new, empty one if None.
         filters: The Filters popup's columns: ``gallery_filters()`` by default, None
             for no Filters.
-        media: An item's ``oui.Media`` for its tile and its preview.
+        media: An item's ``oui.Media`` for its tile and its preview; the gallery's
+            ``MediaCache`` by default.
+        badges: An item's badge icon names (``GalleryGrid``).
+        tile_width: The tiles' starting width; None for the theme's.
         details: Whether to show the details pane.
         remember: Name under which the split keeps its sizes in this process.
     """
@@ -48,7 +55,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         gallery: Gallery | None = None,
         *,
         filters: Columns | None | bool = True,
-        media: Callable[[GalleryItem], oui.Media | None] = item_media,
+        media: Callable[[GalleryItem], oui.Media | None] | None = None,
+        badges: Badges | None = None,
+        tile_width: int | None = None,
         details: bool = True,
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
@@ -63,15 +72,15 @@ class GalleryBrowser(QtWidgets.QWidget):
         if self.filter_state is not None:
             rows.setFilters(self.filter_state)
 
-        self.grid = oui.Grid(
-            rows,
-            title="name",
+        media = media if media is not None else self.gallery.media_cache.media
+        self.grid = GalleryGrid(
+            self.gallery,
             media=media,
+            badges=badges,
+            tile_width=tile_width,
             empty=oui.Empty("No items", icon="UI_grid", text="Nothing loaded yet."),
-            menu=self.gallery.menu,
-            activate=self.gallery.activate(),
-            shortcuts=self.gallery.shortcut_commands(),
         )
+        theme_width = self.grid.tileWidth() if tile_width is None else None
         self.reload_command = oui.Command(
             "Reload", icon="UI_refresh", run=lambda items: self.gallery.reload(),
             needs_rows=False, tooltip="Load every source again.",
@@ -82,6 +91,11 @@ class GalleryBrowser(QtWidgets.QWidget):
             filters=self.filter_state is not None,
             commands=[self.reload_command],
         )
+        self.wheel = TileSizeWheel(TILE_MIN, TILE_MAX, self.grid.tileWidth())
+        if theme_width is not None:
+            self.wheel.setDefault(theme_width)
+        self.wheel.valueChanged.connect(self.grid.setTileWidth)
+        self.grid.tileWidthChanged.connect(self._tile_width_changed)
 
         self.details = DetailsPane(media=media)
         self.split = oui.Split(remember=remember)
@@ -97,19 +111,34 @@ class GalleryBrowser(QtWidgets.QWidget):
 
         lay = QtWidgets.QVBoxLayout(self)
         oui.space(self, lay, margins="md", spacing="sm")
-        lay.addWidget(self.toolbar)
+        top = QtWidgets.QHBoxLayout()
+        oui.space(self, top, margins=0, spacing="sm")
+        top.addWidget(self.toolbar, 1)
+        top.addWidget(self.wheel, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
         lay.addWidget(self.split, 1)
         lay.addWidget(self.log_pane)
 
         rows.currentChanged.connect(self._show_current)
         self.gallery.logMessage.connect(self.log.append)
-        self.gallery.commandsChanged.connect(self._commands_changed)
+        self.gallery.media_cache.changed.connect(self._show_current)
 
     def _show_current(self, *args) -> None:
         self.details.setItem(self.gallery.current_item())
 
-    def _commands_changed(self) -> None:
-        self.grid.setShortcuts(self.gallery.shortcut_commands())
+    def _tile_width_changed(self, width: int) -> None:
+        if self.wheel.value() != width:              # Ctrl + scroll over the grid
+            self.wheel.blockSignals(True)
+            self.wheel.setValue(width)
+            self.wheel.blockSignals(False)
+            self.wheel.update()
+
+    # --- tile size -------------------------------------------------------
+    def tileWidth(self) -> int:
+        return self.grid.tileWidth()
+
+    def setTileWidth(self, width: int | None) -> None:
+        self.grid.setTileWidth(width)
 
     # --- conveniences a tool reaches for --------------------------------
     def selected_items(self) -> list[GalleryItem]:

@@ -21,6 +21,7 @@ rez_install_python(
 # Non-Python resources (SGI theme fonts, icons): rez_install_python only takes .py
 file(GLOB_RECURSE res_files
     "python/ilp_gallery/ui/icons/*"
+    "python/ilp_gallery/gui/icons/*"
     "python/ilp_gallery/ui/sgi/fonts/*"
 )
 rez_install_files(

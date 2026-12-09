@@ -25,6 +25,7 @@ where = ["python"]
 [tool.setuptools.package-data]
 "ilp_gallery.ui.sgi" = ["fonts/*.ttf", "fonts/OFL.txt"]
 "ilp_gallery.ui" = ["icons/*.svg"]
+"ilp_gallery.gui" = ["icons/*/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

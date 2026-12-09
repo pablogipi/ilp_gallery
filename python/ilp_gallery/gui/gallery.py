@@ -36,6 +36,7 @@ from ..core.exporters import CommandExporter, Exporter
 from ..core.item import GalleryItem
 from ..core.library import GalleryLibrary
 from ..core.source import Changes, DataSource, source_for_path
+from ..drag import DragHandler, build_mime, current_host
 from .commands import ItemsCallback, action_command, exporter_command
 from .search import make_search_rule
 
@@ -94,6 +95,9 @@ class Gallery(QtCore.QObject):
         self._actions: list[oui.Command] = []
         self._keyed: list[oui.Command] = []      # actions made with a shortcut
         self._default_action: oui.Command | None = None
+        self._drag_handlers: list[DragHandler] = []
+        self._host: str | None = None
+        self._media_cache = None
         self.command_template = ""
         self.command_shell = True
         self._template_exporter: CommandExporter | None = None
@@ -381,6 +385,55 @@ class Gallery(QtCore.QObject):
     def export_command(self) -> oui.Command | None:
         """The default exporter's Command, for an Export button: ``oui.Button(command)``."""
         return self.exporter_command(self._default_exporter) if self._default_exporter else None
+
+    # ------------------------------------------------------------ media
+    @property
+    def media_cache(self):
+        """Every view's ``MediaCache``: posters and filmstrips, made once per item."""
+        if self._media_cache is None:
+            from .thumbs import MediaCache
+
+            self._media_cache = MediaCache(self._thumbnail_provider, parent=self)
+        return self._media_cache
+
+    def _thumbnail_provider(self, source_name: str):
+        """The source's ``thumbnail(item)`` when it overrides DataSource's, else None."""
+        src = self.library.source(source_name)
+        if src is None or type(src).thumbnail is DataSource.thumbnail:
+            return None
+        return src.thumbnail
+
+    # ------------------------------------------------------------ drag
+    def register_drag_handler(
+        self,
+        fn: Callable[[list[GalleryItem]], object],
+        replace_default: bool = False,
+        sources: Iterable[str] | None = None,
+        hosts: Iterable[str] | None = None,
+    ) -> DragHandler:
+        """Add data to drags out of the gallery (see ``ilp_gallery.drag``).
+
+        ``hosts``: only in these applications ("houdini", "nuke", "maya",
+        "standalone"), so one setup can give each DCC its own drop.
+        """
+        h = DragHandler(fn, replace_default, tuple(sources) if sources is not None else None,
+                        tuple(x.lower() for x in hosts) if hosts is not None else None)
+        self._drag_handlers.append(h)
+        return h
+
+    def unregister_drag_handler(self, handler: DragHandler) -> None:
+        if handler in self._drag_handlers:
+            self._drag_handlers.remove(handler)
+
+    def host(self) -> str:
+        if self._host is None:
+            self._host = current_host()
+        return self._host
+
+    def drag_mime(self, items: list[GalleryItem]) -> QtCore.QMimeData:
+        """What a drag of ``items`` carries: file URLs, the JSON records, and the drag
+        handlers' data for this application."""
+        return build_mime(list(items), self._drag_handlers, log=self.logMessage.emit, host=self.host())
 
     # ------------------------------------------------------------ actions
     def add_action(
