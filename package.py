@@ -10,6 +10,7 @@ authors = ["pagp"]
 
 requires = [
     "PySide6",
+    "oui-1.4+<2",
     "td_utils-0",
     "ilp_docs",
 ]

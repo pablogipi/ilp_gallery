@@ -1,0 +1,422 @@
+"""Gallery: the API a gallery UI is built from, on oui.
+
+A ``Gallery`` holds the items of every data source in a Qt-free
+``GalleryLibrary`` and shows them in an ``oui.Rows``, which every oui view
+(``Grid``, ``List``, ``Table``) and the gallery's own views read. The rows are the
+``GalleryItem``s themselves, keyed by ``id``, so a Command, a menu or a selection
+always hands back real items.
+
+::
+
+    gallery = Gallery()
+    gallery.add_source(PublishedAssets())
+    gallery.register_exporter(ingest, label="Ingest", arg="json", default=True)
+    gallery.add_action("Open folder", open_folder)
+
+    grid = oui.Grid(gallery.rows, title="name", menu=gallery.menu,
+                    activate=gallery.activate_command())
+
+Loading: every source's ``load()`` runs in an oui worker through ``Rows.load``, so
+the views show the pending page while it runs and its error, with Retry, when every
+source failed. Polling: sources with a ``poll_interval`` are polled in an oui
+worker; their changes reach the rows as deltas.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Callable, Iterable
+
+import oui
+from PySide6 import QtCore
+
+from ..core.exporters import CommandExporter, Exporter
+from ..core.item import GalleryItem
+from ..core.library import GalleryLibrary
+from ..core.source import Changes, DataSource, source_for_path
+from .commands import ItemsCallback, action_command, exporter_command
+from .search import make_search_rule
+
+log = logging.getLogger(__name__)
+
+
+class SourcesFailed(RuntimeError):
+    """Every source asked to load failed; the views show this with Retry."""
+
+
+class Gallery(QtCore.QObject):
+    """The items of a gallery's sources in an ``oui.Rows``, with its exporters and actions
+    as ``oui.Command``s.
+
+    Args:
+        library: The library to hold the items; a new in-memory one if None.
+        search_fields: The item fields the search box looks in, besides tags and
+            categories (see ``ilp_gallery.gui.search``).
+        parent: Its Qt parent; tie it to the window that shows it.
+
+    Attributes:
+        logMessage: A line for the user's log: export output, load and poll reports.
+        sourceLoaded: A source loaded: the source and its item count.
+        sourceFailed: A source's load failed: the source and the error text.
+        exportFinished: An export ended: the exporter, items done, items failed.
+    """
+
+    logMessage = QtCore.Signal(str)
+    sourceLoaded = QtCore.Signal(object, int)
+    sourceFailed = QtCore.Signal(object, str)
+    exportFinished = QtCore.Signal(object, int, int)
+
+    POLL_TICK_MS = 1000
+
+    def __init__(
+        self,
+        library: GalleryLibrary | None = None,
+        *,
+        search_fields: Iterable[str] | None = None,
+        parent: QtCore.QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.library = library if library is not None else GalleryLibrary()
+        rule = make_search_rule() if search_fields is None else make_search_rule(search_fields)
+        self.rows = oui.Rows(key="id", search_rule=rule, parent=self)
+        self._pending: set[str] = set()          # source names waiting for a load
+        self._pending_lock = threading.Lock()
+        self._load_job: oui.Job | None = None
+        self._polling: set[str] = set()
+        self._last_poll: dict[str, float] = {}
+        self._exporters: list[Exporter] = []
+        self._default_exporter: Exporter | None = None
+        self._export_commands: dict[int, oui.Command] = {}
+        self._actions: list[oui.Command] = []
+        self._keyed: list[oui.Command] = []      # actions made with a shortcut
+        self._default_action: oui.Command | None = None
+        self.command_template = ""
+        self.command_shell = True
+        self._template_exporter: CommandExporter | None = None
+        self._poll_timer = QtCore.QTimer(self, interval=self.POLL_TICK_MS)
+        self._poll_timer.timeout.connect(self._poll_sources)
+        self._poll_timer.start()
+
+    # ------------------------------------------------------------ sources
+    @property
+    def sources(self) -> list[DataSource]:
+        return self.library.sources
+
+    def add_source(self, source: DataSource) -> DataSource:
+        """Add a data source and load it in a worker. A source of the same name already
+        added is kept and returned instead."""
+        existing = self.library.source(source.name)
+        if existing is not None:
+            return existing
+        self.library.register_source(source)
+        self._request([source])
+        return source
+
+    def load(self, path: str, recursive: bool = False) -> DataSource:
+        """Add the source for a library JSON, a folder of them or a media folder."""
+        return self.add_source(source_for_path(path, recursive=recursive))
+
+    def remove_source(self, source: DataSource | str) -> int:
+        """Drop a source and its items. Returns how many items went."""
+        name = source if isinstance(source, str) else source.name
+        gone = [it.id for it in self.library if it.source == name]
+        n = self.library.remove_source(name)
+        self._rows_remove(gone)
+        return n
+
+    def reload(self) -> oui.Job | None:
+        """Load every source again."""
+        return self._request(self.sources)
+
+    def reload_source(self, source: DataSource | str) -> oui.Job | None:
+        src = self.library.source(source) if isinstance(source, str) else source
+        return self._request([src]) if src is not None else None
+
+    def set_items(self, records: Iterable[dict | GalleryItem], source: str = "records") -> None:
+        """Show these items only, now, in the GUI thread: for small, ready lists."""
+        self.library.clear()
+        self.library.add_records(list(records), source=source)
+        self.rows.setRows(list(self.library))
+
+    def is_loading(self) -> bool:
+        return self._load_job is not None and self._load_job.isRunning()
+
+    def _request(self, sources: Iterable[DataSource]) -> oui.Job | None:
+        """Queue ``sources`` and start one load of every queued source. A load still
+        running is cancelled: its sources not loaded yet stay queued for this one."""
+        with self._pending_lock:
+            self._pending.update(s.name for s in sources)
+            if not self._pending:
+                return None
+        outcome: dict[str, list] = {"loaded": [], "failed": []}
+        job = self.rows.load(lambda task: self._fetch(task, outcome))
+        self._load_job = job
+        job.finished.connect(lambda: self._loaded(job, outcome))
+        return job
+
+    def _fetch(self, task: oui.Task, outcome: dict[str, list]) -> list[GalleryItem]:
+        """In the worker: load each queued source into the library, then hand the
+        library's items to the rows. ``outcome`` collects, for the GUI thread, what
+        loaded and what failed (a Retry runs this again with the same ``outcome``)."""
+        with self._pending_lock:
+            names = sorted(self._pending)
+        loaded: list[tuple[DataSource, int]] = []
+        failed: list[tuple[DataSource, str]] = []
+        outcome["loaded"], outcome["failed"] = loaded, failed
+        for n, name in enumerate(names):
+            task.check()
+            src = self.library.source(name)
+            if src is None:
+                with self._pending_lock:
+                    self._pending.discard(name)
+                continue
+            task.report(n / len(names), text=f"Loading {src.label}")
+            try:
+                items = self.library.prepare(src, src.load())
+                task.check()
+                count = self.library.apply(src, items, reset=True)
+            except oui.Cancelled:
+                raise
+            except Exception as exc:  # one broken source must not hide the others
+                log.exception("Loading %s failed", src.label)
+                failed.append((src, f"{type(exc).__name__}: {exc}"))
+                continue
+            with self._pending_lock:
+                self._pending.discard(name)
+            self._last_poll[name] = time.monotonic()
+            loaded.append((src, count))
+        if failed and not loaded:
+            raise SourcesFailed("; ".join(f"{s.label}: {e}" for s, e in failed))
+        return list(self.library)
+
+    def _loaded(self, job: oui.Job, outcome: dict[str, list]) -> None:
+        """In the GUI thread, once a load ends: report each source."""
+        if self._load_job is job:
+            self._load_job = None
+        for src, count in outcome["loaded"]:
+            self.sourceLoaded.emit(src, count)
+            self._check_outdated(src, count)
+        for src, error in outcome["failed"]:
+            self.logMessage.emit(f"{src.label}: loading failed: {error}")
+            self.sourceFailed.emit(src, error)
+
+    def _check_outdated(self, src: DataSource, count: int) -> None:
+        """Say when a source's items were built by an older version of its importer
+        (sources opt in with ``outdated(items) -> int`` and ``rebuild_hint``)."""
+        check = getattr(src, "outdated", None)
+        if not callable(check):
+            return
+        try:
+            k = check([it for it in self.library if it.source == src.name])
+        except Exception:
+            return
+        if k:
+            hint = getattr(src, "rebuild_hint", "") or ""
+            self.logMessage.emit(
+                f"{src.label}: {k:,} of {count:,} items were built by an older version of its "
+                "importer, so newer details are missing." + (f" Rebuild it: {hint}" if hint else "")
+            )
+
+    # ------------------------------------------------------------ polling
+    def _poll_sources(self) -> None:
+        now = time.monotonic()
+        for src in self.sources:
+            interval = getattr(src, "poll_interval", 0) or 0
+            if interval <= 0 or src.name in self._polling or src.name in self._pending:
+                continue
+            if now - self._last_poll.get(src.name, now) < interval:
+                continue
+            self._last_poll[src.name] = now
+            self._polling.add(src.name)
+            oui.run_in_background(
+                lambda task, src=src: self._poll_one(src),
+                on_done=lambda result, src=src: self._polled(src, result),
+                on_error=lambda exc, src=src: self._poll_failed(src, exc),
+                owner=self,
+            )
+
+    def _poll_one(self, src: DataSource) -> tuple[Changes | None, list[GalleryItem]]:
+        """In the worker: ask the source, and prepare what it updated."""
+        changes = src.poll()
+        if not changes or changes.reset:
+            return changes, []
+        return changes, self.library.prepare(src, changes.updated)
+
+    def _polled(self, src: DataSource, result) -> None:
+        self._polling.discard(src.name)
+        changes, items = result
+        if not changes:
+            return
+        if changes.reset:
+            self.logMessage.emit(f"{src.label} changed: reloading.")
+            self._request([src])
+            return
+        removed = [i for i in changes.removed if (it := self.library.get(i)) and it.source == src.name]
+        self.library.apply(src, items, removed=removed)
+        self._rows_put(items)
+        self._rows_remove(removed)
+
+    def _poll_failed(self, src: DataSource, exc: BaseException) -> None:
+        self._polling.discard(src.name)
+        self.logMessage.emit(f"{src.label}: polling failed: {exc}")
+
+    # ------------------------------------------------------------ row deltas
+    def _has_row(self, key: str) -> bool:
+        try:
+            self.rows.row(key)
+        except KeyError:
+            return False
+        return True
+
+    def _rows_put(self, items: list[GalleryItem]) -> None:
+        old = [it for it in items if self._has_row(it.id)]
+        new = [it for it in items if not self._has_row(it.id)]
+        if old:
+            self.rows.update(old)
+        if new:
+            self.rows.add(new)
+
+    def _rows_remove(self, keys: Iterable[str]) -> None:
+        keys = [k for k in keys if self._has_row(k)]
+        if keys:
+            self.rows.remove(keys)
+
+    def refresh_item(self, item: GalleryItem) -> None:
+        """Show a change made to ``item`` in place (tags, metadata)."""
+        self.library.update(item)
+        self._rows_put([item])
+
+    # ------------------------------------------------------------ items
+    def selected_items(self) -> list[GalleryItem]:
+        return list(self.rows.selected())
+
+    def current_item(self) -> GalleryItem | None:
+        return self.rows.current()
+
+    def visible_items(self) -> list[GalleryItem]:
+        """The items the search and filters leave shown, in the rows' order."""
+        return [it for it in self.rows.rows() if self.rows.isShown(it.id)]
+
+    def select(self, item_ids: str | Iterable[str]) -> None:
+        ids = [item_ids] if isinstance(item_ids, str) else list(item_ids)
+        self.rows.select(ids)
+        if ids:
+            self.rows.setCurrent(ids[0])
+
+    def set_query(self, text: str) -> None:
+        self.rows.setSearch(text or None)
+
+    def query(self) -> str:
+        search = self.rows.search()
+        return search if isinstance(search, str) else ""
+
+    # ------------------------------------------------------------ exporters
+    def register_exporter(
+        self,
+        fn: Callable,
+        label: str = "Export",
+        arg: str = "item",
+        default: bool = False,
+        batch: bool = False,
+        threaded: bool = True,
+        sources: Iterable[str] | None = None,
+    ) -> Exporter:
+        """Register an export callback (see ``ilp_gallery.core.exporters``).
+
+        ``arg`` is what ``fn`` receives: "item", a field ("path", "id") or a metadata
+        key ("json"). The first exporter, or the one with ``default=True``, is the
+        default (``export_command()``).
+        """
+        ex = Exporter(fn=fn, label=label, arg=arg, batch=batch, threaded=threaded,
+                      sources=tuple(sources) if sources is not None else None)
+        self._exporters.append(ex)
+        if default or self._default_exporter is None:
+            self._default_exporter = ex
+        return ex
+
+    def unregister_exporter(self, exporter: Exporter) -> None:
+        if exporter in self._exporters:
+            self._exporters.remove(exporter)
+        self._export_commands.pop(id(exporter), None)
+        if self._default_exporter is exporter:
+            self._default_exporter = self._exporters[0] if self._exporters else None
+
+    def exporters(self, items: list[GalleryItem] | None = None) -> list[Exporter]:
+        """The exporters, and the command template's; those accepting every one of
+        ``items`` when given."""
+        exs = list(self._exporters)
+        if self.command_template:
+            t = self._template_exporter
+            if t is None or t.template != self.command_template or t.shell != self.command_shell:
+                self._template_exporter = CommandExporter(self.command_template, shell=self.command_shell)
+            exs.append(self._template_exporter)
+        if items:
+            exs = [e for e in exs if all(e.accepts(it) for it in items)]
+        return exs
+
+    def default_exporter(self) -> Exporter | None:
+        return self._default_exporter
+
+    def exporter_command(self, exporter: Exporter) -> oui.Command:
+        """``exporter`` as a Command (the same Command each time)."""
+        cmd = self._export_commands.get(id(exporter))
+        if cmd is None:
+            cmd = exporter_command(exporter, self.logMessage.emit, finished=self.exportFinished.emit)
+            self._export_commands[id(exporter)] = cmd
+        return cmd
+
+    def export_command(self) -> oui.Command | None:
+        """The default exporter's Command, for an Export button: ``oui.Button(command)``."""
+        return self.exporter_command(self._default_exporter) if self._default_exporter else None
+
+    # ------------------------------------------------------------ actions
+    def add_action(
+        self,
+        label: str,
+        callback: ItemsCallback,
+        default: bool = False,
+        *,
+        icon: str | None = None,
+        shortcut: str | None = None,
+        needs_rows: bool = True,
+    ) -> oui.Command:
+        """A menu action receiving the selected items. ``default`` also runs it on
+        double-click and Enter (``activate_command()``)."""
+        cmd = action_command(label, callback, icon=icon, shortcut=shortcut, needs_rows=needs_rows)
+        self._actions.append(cmd)
+        if shortcut:
+            self._keyed.append(cmd)
+        if default:
+            self._default_action = cmd
+        return cmd
+
+    def remove_action(self, command: oui.Command) -> None:
+        if command in self._actions:
+            self._actions.remove(command)
+        if command in self._keyed:
+            self._keyed.remove(command)
+        if self._default_action is command:
+            self._default_action = None
+
+    def actions(self) -> list[oui.Command]:
+        return list(self._actions)
+
+    def activate_command(self) -> oui.Command | None:
+        """What double-click and Enter run: the default action, else the default exporter."""
+        return self._default_action or self.export_command()
+
+    def shortcut_commands(self) -> list[oui.Command]:
+        """Every Command with a key, for a view's ``shortcuts=``."""
+        return list(self._keyed)
+
+    def menu(self, target: oui.Target | None = None) -> list[oui.Command | oui.Section]:
+        """The row menu, for a view's ``menu=``: the actions, then the exporters."""
+        sections: list[oui.Command | oui.Section] = []
+        if self._actions:
+            sections.append(oui.Section(list(self._actions)))
+        exs = self.exporters()
+        if exs:
+            sections.append(oui.Section([self.exporter_command(e) for e in exs], title="Export"))
+        return sections

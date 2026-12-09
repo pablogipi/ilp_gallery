@@ -12,6 +12,8 @@ dependencies = []
 
 [project.optional-dependencies]
 standalone = ["PySide6>=6.5"]
+# the gallery UI on oui (ilp_gallery.gui); oui brings no Qt of its own
+gui = ["oui>=1.4,<2"]
 test = ["pytest"]
 
 [project.scripts]
