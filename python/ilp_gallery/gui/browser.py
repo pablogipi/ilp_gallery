@@ -48,6 +48,8 @@ class GalleryBrowser(QtWidgets.QWidget):
             ``MediaCache`` by default.
         badges: An item's badge icon names (``GalleryGrid``), after the star.
         tile_width: The tiles' starting width; None for the theme's.
+        tile_aspect: The tiles' picture width over height: 1 for square thumbnails;
+            None for oui's 16:9.
         title: The name under a tile, in list rows and the drawer: an item field, or a
             function of the item (e.g. a short form of a long published name); the
             full name stays in the tooltip.
@@ -76,6 +78,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
         badges: Badges | None = None,
         tile_width: int | None = None,
+        tile_aspect: float | None = None,
         title: str | Callable[[GalleryItem], str] = "name",
         tree: bool = True,
         favourites: str | bool | None = True,
@@ -111,6 +114,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             media=media,
             badges=self._badges_with_star(badges),
             tile_width=tile_width,
+            tile_aspect=tile_aspect,
             empty=oui.Empty("No items", icon="UI_grid", text="Nothing loaded yet."),
         )
         self.list = oui.List(

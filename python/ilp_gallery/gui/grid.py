@@ -101,6 +101,9 @@ class GalleryGrid(oui.Grid):
         badges: An item's badge icon names, drawn right to left from its tile's
             top-right corner.
         tile_width: The tiles' picture width to start with; None for the theme's.
+        tile_aspect: The pictures' width over height, the same for every tile: 1 for
+            square thumbnails (Megascans' spheres); None for oui's 16:9. Pictures
+            cover their frame, so a poster of another shape is cropped.
         media: An item's ``oui.Media``; the gallery's ``MediaCache`` by default.
         **kw: Any other ``oui.Grid`` argument (``status=``, ``empty=``, ...).
     """
@@ -115,6 +118,7 @@ class GalleryGrid(oui.Grid):
         title: str = "name",
         badges: Badges | None = None,
         tile_width: int | None = None,
+        tile_aspect: float | None = None,
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
         **kw: Any,
     ) -> None:
@@ -130,6 +134,9 @@ class GalleryGrid(oui.Grid):
         self._view_.setDragEnabled(False)          # our own drag: the data comes from the gallery
         gallery.media_cache.changed.connect(self._view_.viewport().update)
         gallery.commandsChanged.connect(lambda: self.setShortcuts(gallery.shortcut_commands()))
+        self._tile_aspect: float | None = None
+        if tile_aspect is not None:
+            self.setTileAspect(tile_aspect)
         if tile_width is not None:
             self.setTileWidth(tile_width)
 
@@ -153,6 +160,16 @@ class GalleryGrid(oui.Grid):
         now = self.tileWidth()
         if now != before:
             self.tileWidthChanged.emit(now)
+
+    def tileAspect(self) -> float | None:
+        """The pictures' width over height; None for oui's 16:9."""
+        return self._tile_aspect
+
+    def setTileAspect(self, aspect: float | None) -> None:
+        if aspect is not None and not aspect > 0:
+            raise ValueError(f"a tile aspect is a positive number, not {aspect!r}")
+        self._tile_aspect = None if aspect is None else float(aspect)
+        P.set_tile_aspect(self, self._tile_aspect)
 
     def stepTileWidth(self, steps: int) -> None:
         """Bigger (positive) or smaller tiles, a tenth of a step each."""

@@ -129,6 +129,26 @@ def set_tile_width(grid: oui.Grid, width: int | None) -> None:
     grid._set_tile_width(width)
 
 
+def set_tile_aspect(grid: oui.Grid, aspect: float | None) -> None:
+    """The tiles' picture width over its height (1 for square), None for oui's 16:9.
+    The picture still covers the frame; a square frame shows a square poster whole.
+    Public hook: ``Grid(aspect=)``."""
+    view = view_of(grid)
+    delegate = view.itemDelegate()
+    if aspect is None:
+        delegate.__dict__.pop("frame", None)
+    else:
+        own = type(delegate).frame
+
+        def frame(theme: Any, _delegate=delegate, _aspect=float(aspect)) -> QtCore.QSize:
+            wide = own(_delegate, theme).width()
+            return QtCore.QSize(wide, max(1, round(wide / _aspect)))
+
+        delegate.frame = frame          # frameIn, sizeHint and paint all ask frame()
+    view.doItemsLayout()
+    view.viewport().update()
+
+
 def tile_width(grid: oui.Grid) -> int:
     """The tiles' picture width in px now."""
     view = view_of(grid)

@@ -117,6 +117,28 @@ def test_tile_width_is_set_clamped_and_reported(app, grid):
     assert grid.tileWidth() == oui.theme(grid).px("size.xl") * 5
 
 
+def test_tile_aspect_makes_square_tiles(app, grid):
+    view = grid.view()
+    theme = oui.theme(view)
+    delegate = view.itemDelegate()
+    grid.setTileWidth(200)
+    assert delegate.frame(theme).height() == round(200 * 9 / 16)
+    grid.setTileAspect(1)
+    assert grid.tileAspect() == 1.0
+    assert delegate.frame(theme) == QtCore.QSize(200, 200)
+    spin(app)
+    tile = view.visualRect(view.model().index(0, 0))
+    assert tile.height() > 200                       # the picture, its title and padding
+    assert delegate.frameIn(tile, theme).size() == QtCore.QSize(200, 200)
+    grid.setTileWidth(300)                           # the width still drives it
+    assert delegate.frame(theme) == QtCore.QSize(300, 300)
+    grid.setTileAspect(None)                         # oui's 16:9 again
+    assert delegate.frame(theme).height() == round(300 * 9 / 16)
+    with pytest.raises(ValueError):
+        grid.setTileAspect(0)
+    grid.setTileWidth(None)
+
+
 def test_ctrl_scroll_resizes_tiles(app, grid):
     before = grid.tileWidth()
     vp = grid.view().viewport()
