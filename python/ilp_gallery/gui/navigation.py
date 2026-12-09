@@ -96,6 +96,7 @@ class CategoryTree(QtWidgets.QWidget):
         lay.addWidget(self.table)
 
         self._syncing = False
+        self._pending_expanded: set[str] = set()
         self._rebuild = QtCore.QTimer(self, singleShot=True, interval=80)
         self._rebuild.timeout.connect(self.refresh)
         self._recount = QtCore.QTimer(self, singleShot=True, interval=120)
@@ -105,6 +106,8 @@ class CategoryTree(QtWidgets.QWidget):
         g.searchChanged.connect(self._recount.start)
         g.filtersChanged.connect(self._filters_changed)
         gallery.pinnedChanged.connect(self._rebuild.start)
+        gallery.sourceLoaded.connect(self._rebuild.start)      # a node held while loading
+        gallery.sourceFailed.connect(self._rebuild.start)
         self.rows.currentChanged.connect(self._picked)
         self.refresh()
 
@@ -165,20 +168,37 @@ class CategoryTree(QtWidgets.QWidget):
         return counts
 
     def refresh(self) -> None:
-        """Rebuild the nodes, keeping the picked node and what was expanded."""
-        picked = self.current()
-        expanded = list(self.rows.expanded())
+        """Rebuild the nodes, keeping the picked node and what was expanded.
+
+        The picked node is the gallery's: a node restored before its items loaded
+        stays picked (showing nothing) while the gallery loads, and is shown once it
+        appears; once loading is over, a node that isn't there goes back to All."""
+        picked = self.gallery.navigation() or ALL
+        expanded = set(self.expanded()) | self._pending_expanded
         self._syncing = True
         try:
             self.rows.setRows(self.nodes())
             keep = [k for k in expanded if self._has(k)]
+            self._pending_expanded = {k for k in expanded if not self._has(k)}
             if keep:
                 self.rows.setExpanded(keep, True)
             self._select(picked if self._has(picked) else ALL)
         finally:
             self._syncing = False
-        if picked and not self._has(picked):
+        if picked and not self._has(picked) and not self.gallery.is_loading():
             self.gallery.navigate(None)         # its node is gone: back to All
+
+    def expanded(self) -> list[str]:
+        """The keys of the open branches (oui's ``Rows.expanded()`` gives the rows)."""
+        return [r["key"] if isinstance(r, dict) else r for r in self.rows.expanded()]
+
+    def expand(self, keys: Iterable[str]) -> None:
+        """Open these branches, now or as soon as they appear."""
+        keys = set(keys)
+        now = [k for k in keys if self._has(k)]
+        self._pending_expanded |= keys - set(now)
+        if now:
+            self.rows.setExpanded(now, True)
 
     def recount(self) -> None:
         """New counts for the current search, the nodes kept."""

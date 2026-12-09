@@ -58,6 +58,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         remember: Name under which the split keeps its sizes in this process.
     """
 
+    UI_STATE_VERSION = 1
+    uiStateChanged = QtCore.Signal()       # the user changed something uiState() holds
+
     def __init__(
         self,
         gallery: Gallery | None = None,
@@ -166,6 +169,18 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.pinnedChanged.connect(self.grid.view().viewport().update)
 
+        self._state_quiet = False
+        self._state_signal = QtCore.QTimer(self, singleShot=True, interval=150)
+        self._state_signal.timeout.connect(self.uiStateChanged)
+        changes = [rows.searchChanged, rows.filtersChanged, self.grid.tileWidthChanged,
+                   self.split.splitterMoved, self.log_pane.toggled]
+        if self.drawer is not None:
+            changes.append(self.side.splitterMoved)
+        if self.tree is not None:
+            changes.append(self.tree.rows.expandedChanged)
+        for signal in changes:
+            signal.connect(self._state_changed)
+
     def _badges_with_star(self, badges: Badges | None) -> Badges:
         from .icons import STAR_FILLED
 
@@ -216,6 +231,71 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.wheel.setValue(width)
             self.wheel.blockSignals(False)
             self.wheel.update()
+
+    # --- UI state --------------------------------------------------------
+    def uiState(self, include_drawer: bool = False) -> dict:
+        """What the user set up, as plain JSON-able data: the search, the filters (the
+        tree's node is one), the tile width, the pane sizes, the log folded or not,
+        the tree's open branches; ``include_drawer`` adds the drawer's entries (for a
+        host with nowhere else to keep them). ``setUiState`` gives it back."""
+        state: dict = {
+            "version": self.UI_STATE_VERSION,
+            "search": self.gallery.query(),
+            "tile_width": self.grid.tileWidth(),
+            "split": self.split.state(),
+            "log": not self.log_pane.isCollapsed(),
+        }
+        if self.filter_state is not None:
+            state["filters"] = self.filter_state.state()
+        if self.tree is not None:
+            state["expanded"] = sorted(k for k in self.tree.expanded() if k)
+        if self.drawer is not None:
+            state["side"] = self.side.state()
+            if include_drawer:
+                state["drawer"] = [[e.key, e.path, e.enabled] for e in self.drawer.entries()]
+        return state
+
+    def setUiState(self, state: dict | str) -> None:
+        """Give back ``uiState()`` output (a dict or its JSON). Missing keys are left as
+        they are; a tree node that isn't loaded yet is picked once it appears. Doesn't
+        emit ``uiStateChanged``."""
+        import json
+
+        if isinstance(state, str):
+            state = json.loads(state) if state.strip() else {}
+        if not isinstance(state, dict):
+            raise ValueError("UI state must be a dict or a JSON object")
+        self._state_quiet = True
+        try:
+            if isinstance(state.get("split"), dict):
+                self.split.setState(state["split"])
+            if self.drawer is not None and isinstance(state.get("side"), dict):
+                self.side.setState(state["side"])
+            if isinstance(state.get("tile_width"), int):
+                self.grid.setTileWidth(state["tile_width"])
+            if isinstance(state.get("log"), bool):
+                self.log_pane.setCollapsed(not state["log"])
+            if self.filter_state is not None and isinstance(state.get("filters"), dict):
+                try:
+                    self.filter_state.setState(state["filters"])
+                except Exception:                 # a filter of another version: keep ours
+                    pass
+            if isinstance(state.get("search"), str):
+                self.gallery.set_query(state["search"])
+            if self.tree is not None and isinstance(state.get("expanded"), list):
+                self.tree.expand([str(k) for k in state["expanded"]])
+            if self.drawer is not None and isinstance(state.get("drawer"), list):
+                self.drawer.setEntries(state["drawer"])
+        finally:
+            QtCore.QTimer.singleShot(0, self._state_loud)
+
+    def _state_loud(self) -> None:
+        self._state_signal.stop()                  # the restore's own echoes aren't changes
+        self._state_quiet = False
+
+    def _state_changed(self, *args) -> None:
+        if not self._state_quiet:
+            self._state_signal.start()
 
     # --- tile size -------------------------------------------------------
     def tileWidth(self) -> int:

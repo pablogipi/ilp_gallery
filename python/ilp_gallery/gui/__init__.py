@@ -21,10 +21,12 @@ from .gallery import Gallery, SourcesFailed
 from .grid import GalleryGrid
 from .thumbs import MediaCache
 from .wheel import TileSizeWheel
+from .persist import StateBinding, bind_state
 from .search import SEARCHED_FIELDS, make_search_rule, search_text
 
 __all__ = [
     "Gallery", "SourcesFailed", "GalleryGrid", "MediaCache", "TileSizeWheel", "GalleryBrowser", "GalleryWindow", "show_gallery",
     "Drawer", "DetailsPane", "detail_rows", "item_media", "poster_path", "gallery_filters",
     "action_command", "exporter_command", "make_search_rule", "search_text", "SEARCHED_FIELDS",
+    "bind_state", "StateBinding",
 ]

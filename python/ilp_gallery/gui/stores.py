@@ -9,6 +9,9 @@ one works for the other.
   (``~/.config/oui/settings.conf``), under the package ``ilp_gallery``. Writes run
   in oui's worker, so a file lock never holds the GUI.
 * ``MemoryStore``: in memory, for tests or a host that saves ``data`` itself.
+* ``HoudiniStore``, ``HoudiniParmStore``, ``MayaStore``, ``NukeStore``: in the
+  open scene or a node's parameter (``ilp_gallery.stores``, shared with the older
+  UI); ``scene_store()`` picks the one for the host.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ import re
 from typing import Protocol
 
 import oui
+
+from ..stores import HoudiniParmStore, HoudiniStore, MayaStore, MemoryStore, NukeStore, host_store  # noqa: F401  (re-exported)
 
 
 class Store(Protocol):
@@ -46,14 +51,7 @@ class SettingsStore:
         self._settings.set(settings_key(key), text)
 
 
-class MemoryStore:
-    """In memory: ``data`` is ``{key: text}``."""
-
-    def __init__(self) -> None:
-        self.data: dict[str, str] = {}
-
-    def read(self, key: str) -> str:
-        return self.data.get(key, "")
-
-    def write(self, key: str, text: str) -> None:
-        self.data[key] = text
+def scene_store() -> Store:
+    """Where a gallery's state goes by default: the open scene in Houdini, Maya and
+    Nuke (it comes back with the file), else oui's Settings for the user."""
+    return host_store() or SettingsStore()
