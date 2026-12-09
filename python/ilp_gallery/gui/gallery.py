@@ -85,7 +85,8 @@ class Gallery(QtCore.QObject):
         parent: QtCore.QObject | None = None,
     ) -> None:
         super().__init__(parent)
-        self.library = library if library is not None else GalleryLibrary()
+        # oui searches with search_rule: no index to build while loading (lazy for library.search)
+        self.library = library if library is not None else GalleryLibrary(lazy_index=True)
         rule = make_search_rule() if search_fields is None else make_search_rule(search_fields)
         self.search_rule = rule
         self.rows = oui.Rows(key="id", search_rule=rule, parent=self)

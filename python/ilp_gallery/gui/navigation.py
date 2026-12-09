@@ -53,12 +53,26 @@ def collection_keys(item: GalleryItem) -> list[str]:
     return keys
 
 
+def node_keys(item: GalleryItem) -> tuple[str, ...]:
+    """``item``'s collection and category nodes, worked out once per item: every
+    filter pass and tree count asks for them (tens of thousands of items)."""
+    m = item.metadata
+    stamp = (id(m.get("category_paths")), id(m.get("collections")), tuple(item.categories))
+    cached = item.__dict__.get("_ilp_node_keys")
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    keys = tuple(dict.fromkeys(collection_keys(item) + category_keys(item)))
+    item.__dict__["_ilp_node_keys"] = (stamp, keys)
+    return keys
+
+
 def nav_column(gallery: "Gallery") -> MultiColumn:
     """The hidden filter column the tree sets: an item's every node key."""
 
     def keys(item: GalleryItem) -> tuple[str, ...]:
-        out = gallery.pinned_keys(item) + collection_keys(item) + category_keys(item)
-        return tuple(dict.fromkeys(out))
+        pinned = gallery.pinned_keys(item)
+        nodes = node_keys(item)
+        return tuple(dict.fromkeys(pinned + list(nodes))) if pinned else nodes
 
     return ColumnBuilder(GalleryItem).multi_option(
         "category_tree", accessor=keys, label="Category", hidden=True
@@ -131,9 +145,14 @@ class CategoryTree(QtWidgets.QWidget):
 
         colls: set[str] = set()
         cats: dict[str, tuple] = {}
+        seen: set[tuple] = set()                   # items share paths: each worked out once
         for it in items:
-            colls.update(collection_keys(it))
+            colls.update(k for k in node_keys(it) if k == COLLECTIONS_LABEL
+                         or k.startswith(COLLECTIONS_LABEL + SEP))
             for path in item_paths(it):
+                if tuple(path) in seen:
+                    continue
+                seen.add(tuple(path))
                 names = [display_name(seg, d) for d, seg in enumerate(path)]
                 for d in range(1, len(names) + 1):
                     key = SEP.join(names[:d])

@@ -566,6 +566,8 @@ class MegascansSource(JsonFileSource):
         self.root = self.header.get("root") or self.root
         for rec in records:                          # caches built before clean_display existed
             m = rec.get("metadata") or {}
+            if m.get("importer_version") == IMPORTER_VERSION:
+                continue                             # written clean: nothing to fix (most of the load time)
             if "display" in m:
                 m["display"] = clean_display(m["display"])
             env = [str(m[k]) for k in ("biome", "region") if m.get(k)]

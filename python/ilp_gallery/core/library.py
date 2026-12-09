@@ -27,13 +27,27 @@ Listener = Callable[[], None]
 
 
 class GalleryLibrary:
-    def __init__(self, index_path: str = ":memory:") -> None:
+    def __init__(self, index_path: str = ":memory:", lazy_index: bool = False) -> None:
+        """``lazy_index``: build the search index on the first ``search()`` instead of
+        while loading (the oui gallery searches with its own rule and never asks)."""
         self._items: dict[str, GalleryItem] = {}
         self._order: list[str] = []
         self._sources: dict[str, DataSource] = {}
         self._listeners: list[Listener] = []
         self._lock = threading.RLock()
-        self.index = SearchIndex(index_path)
+        self._index_path = index_path
+        self._index: SearchIndex | None = None if lazy_index else SearchIndex(index_path)
+
+    @property
+    def index(self) -> SearchIndex:
+        """The search index; a lazy one is built now from the items there are."""
+        if self._index is None:
+            with self._lock:
+                items = [self._items[i] for i in self._order]
+                index = SearchIndex(self._index_path)
+                index.upsert(items)
+                self._index = index
+        return self._index
 
     # -- container protocol --------------------------------------------
     def __len__(self) -> int:
@@ -89,7 +103,8 @@ class GalleryLibrary:
     def prepare(self, source: DataSource, records: Iterable) -> list[GalleryItem]:
         """Convert records and index them. Thread-safe; heavy part of loading."""
         items = to_items(records, source.name)
-        self.index.upsert(items)
+        if self._index is not None:
+            self._index.upsert(items)
         return items
 
     def apply(self, source: DataSource, items: list[GalleryItem], reset: bool = False,
@@ -109,8 +124,8 @@ class GalleryLibrary:
                 del self._items[i]
             if gone:
                 self._order = [i for i in self._order if i not in gone]
-        if gone:
-            self.index.remove(gone)
+        if gone and self._index is not None:
+            self._index.remove(gone)
         self._changed()
         return len(items)
 
@@ -166,7 +181,8 @@ class GalleryLibrary:
             if ids:
                 self._order = [i for i in self._order if i not in ids]
         if ids:
-            self.index.remove(ids)
+            if self._index is not None:
+                self._index.remove(ids)
             self._changed()
         return len(ids)
 
@@ -176,7 +192,8 @@ class GalleryLibrary:
             if item.id not in self._items:
                 self._order.append(item.id)
             self._items[item.id] = item
-        self.index.upsert([item])
+        if self._index is not None:
+            self._index.upsert([item])
         self._changed()
 
     def set_tags(self, item: GalleryItem, tags: list[str]) -> None:
@@ -193,7 +210,8 @@ class GalleryLibrary:
             self._items.clear()
             self._order.clear()
             self._sources.clear()
-        self.index.clear()
+        if self._index is not None:
+            self._index.clear()
         self._changed()
 
     # -- change notification -------------------------------------------

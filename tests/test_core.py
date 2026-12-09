@@ -183,3 +183,15 @@ def test_backends_rank_alike():
     for f, p in zip(results["fts5"], results["python"]):
         assert set(f) == set(p)
         assert f[0] == p[0]
+
+
+def test_lazy_index_is_built_on_the_first_search():
+    from ilp_gallery.core import GalleryLibrary, make_record
+    lib = GalleryLibrary(lazy_index=True)
+    lib.add_records([make_record("/a/walk.mov", tags=["hero"]), make_record("/a/run.mov")])
+    assert lib._index is None                       # loading built nothing
+    assert lib.search("tag:hero") == ["/a/walk.mov"]
+    lib.add_records([make_record("/a/hero_jump.mov")])   # kept up to date once built
+    assert set(lib.search("hero")) == {"/a/walk.mov", "/a/hero_jump.mov"}
+    lib.remove(["/a/walk.mov"])
+    assert lib.search("tag:hero") == []

@@ -257,3 +257,16 @@ def test_window_with_tree(app):
     w.gallery._poll_timer.stop()
     w.deleteLater()
     spin(app)
+
+
+def test_node_keys_are_worked_out_once_per_item():
+    from ilp_gallery.core import make_record
+    from ilp_gallery.core.item import GalleryItem
+    from ilp_gallery.gui.navigation import node_keys
+    it = GalleryItem.from_dict(make_record("/x/a.png", category_paths=[["props", "chairs"]],
+                                           collections=[["Packs", "Nordic"]]))
+    first = node_keys(it)
+    assert node_keys(it) is first
+    assert "Collections › Packs › Nordic" in first and any(k.endswith("Chairs") or "hairs" in k for k in first)
+    it.metadata["category_paths"] = [["props", "tables"]]   # a new list: worked out again
+    assert node_keys(it) is not first and any("ables" in k for k in node_keys(it))
