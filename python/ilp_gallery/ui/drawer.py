@@ -28,8 +28,7 @@ a host can sync both ways without loops::
 from __future__ import annotations
 
 import json
-import os
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
@@ -43,68 +42,15 @@ from ..core.item import GalleryItem
 from .actions import MIME_ITEMS
 from .names import NameFormat, chip_color, format_name, stub_item, tooltip_html
 
-STATE_OK, STATE_OUTDATED, STATE_MISSING = "ok", "outdated", "missing"
+from ..core.drawer import (  # noqa: E402,F401  (moved to core)
+    STATE_MISSING, STATE_OK, STATE_OUTDATED, DrawerEntry, _norm, as_entry, build_key_index, entry_state,
+    library_path,
+)
+
 OUTDATED_COLOR = QColor("#e0a030")
 
 EntryRole = Qt.UserRole + 20
 MIME_DRAWER = "application/x-ilp-drawer-keys"     # rows dragged out of the drawer
-
-
-@dataclass(frozen=True)
-class DrawerEntry:
-    key: str            # identity: the value of the drawer's key field (e.g. the clip name)
-    path: str = ""      # the path stored with the entry; may lag behind the library
-    enabled: bool = True
-
-
-def as_entry(value) -> DrawerEntry:
-    """DrawerEntry from an entry, a dict, a (key, path[, enabled]) tuple or a bare key."""
-    if isinstance(value, DrawerEntry):
-        return value
-    if isinstance(value, dict):
-        return DrawerEntry(str(value["key"]), str(value.get("path", "")), bool(value.get("enabled", True)))
-    if isinstance(value, (tuple, list)):
-        return DrawerEntry(str(value[0]), str(value[1]) if len(value) > 1 else "",
-                           bool(value[2]) if len(value) > 2 else True)
-    return DrawerEntry(str(value))
-
-
-def _norm(path: str) -> str:
-    return os.path.normpath(os.path.expandvars(path)) if path else ""
-
-
-def library_path(item: GalleryItem, path_key: str = "path") -> str:
-    """The value an entry's path is compared with ("" if the item lacks the field)."""
-    try:
-        value = item.value(path_key)
-    except KeyError:
-        return ""
-    return "" if value is None else str(value)
-
-
-def entry_state(entry: DrawerEntry, item: GalleryItem | None, path_key: str = "path") -> str:
-    if item is None:
-        return STATE_MISSING
-    return STATE_OK if _norm(entry.path) == _norm(library_path(item, path_key)) else STATE_OUTDATED
-
-
-def build_key_index(items: Iterable[GalleryItem], key: str) -> tuple[dict[str, GalleryItem], list[str]]:
-    """{key value: item} for ``items``, plus the key values used by more than one item
-    (the last one wins, matching how the library treats duplicate ids)."""
-    index: dict[str, GalleryItem] = {}
-    dupes: set[str] = set()
-    for it in items:
-        try:
-            k = it.value(key)
-        except KeyError:
-            continue
-        if k in (None, ""):
-            continue
-        k = str(k)
-        if k in index:
-            dupes.add(k)
-        index[k] = it
-    return index, sorted(dupes)
 
 
 class _RowDelegate(QStyledItemDelegate):
