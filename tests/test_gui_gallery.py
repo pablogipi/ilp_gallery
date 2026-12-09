@@ -16,7 +16,7 @@ oui = pytest.importorskip("oui")
 from PySide6 import QtCore, QtWidgets  # noqa: E402
 
 from ilp_gallery.core import Changes, DataSource, GalleryItem, RecordsSource, make_record  # noqa: E402
-from ilp_gallery.gui import Gallery, SourcesFailed, search_text  # noqa: E402
+from ilp_gallery.gui import Gallery, search_text  # noqa: E402
 
 
 @pytest.fixture(scope="session")

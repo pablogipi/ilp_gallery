@@ -2,14 +2,21 @@
 
 ``Gallery`` is the API a gallery UI is built from: data sources loaded into an
 ``oui.Rows``, exporters and actions as ``oui.Command``s, oui's search across the
-items' fields. Requires oui 1.4 or later (and before 2).
+items' fields. ``GalleryBrowser`` and ``GalleryWindow`` show one, made of oui's
+parts. Requires oui 1.4 or later (and before 2).
+
+Try it: ``python -m ilp_gallery.gui /path/to/library.json``.
 """
 
+from .browser import GalleryBrowser, GalleryWindow, show_gallery
 from .commands import action_command, exporter_command
+from .details import DetailsPane, detail_rows, item_media, poster_path
+from .filters import gallery_filters
 from .gallery import Gallery, SourcesFailed
 from .search import SEARCHED_FIELDS, make_search_rule, search_text
 
 __all__ = [
-    "Gallery", "SourcesFailed", "action_command", "exporter_command",
-    "make_search_rule", "search_text", "SEARCHED_FIELDS",
+    "Gallery", "SourcesFailed", "GalleryBrowser", "GalleryWindow", "show_gallery",
+    "DetailsPane", "detail_rows", "item_media", "poster_path", "gallery_filters",
+    "action_command", "exporter_command", "make_search_rule", "search_text", "SEARCHED_FIELDS",
 ]

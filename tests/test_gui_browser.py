@@ -1,0 +1,202 @@
+"""The oui gallery browser and window: grid, toolbar search and filters, details, log,
+footer count and Export button. Offscreen; skipped where oui isn't available."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+oui = pytest.importorskip("oui")
+
+from oui.filters import MultiFilter, OptionFilter  # noqa: E402
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+from ilp_gallery.core import RecordsSource, make_record  # noqa: E402
+from ilp_gallery.gui import (  # noqa: E402
+    DetailsPane, GalleryBrowser, GalleryWindow, detail_rows, gallery_filters, item_media, poster_path,
+)
+from ilp_gallery.gui.filters import CATEGORY, TAGS, TYPE  # noqa: E402
+from ilp_gallery.core.item import GalleryItem  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def app():
+    return QtWidgets.QApplication.instance() or oui.standalone()
+
+
+def spin(app, done=None, timeout=5.0):
+    end = time.monotonic() + timeout
+    while True:
+        app.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 20)
+        if done is None or done():
+            return
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.005)
+
+
+@pytest.fixture(scope="session")
+def poster(tmp_path_factory):
+    path = str(tmp_path_factory.mktemp("posters") / "p.png")
+    img = QtGui.QImage(64, 36, QtGui.QImage.Format.Format_RGB32)
+    img.fill(QtGui.QColor("teal"))
+    img.save(path)
+    return path
+
+
+@pytest.fixture
+def records(poster):
+    return [
+        make_record(poster, id="a", name="run_a", category="locomotion", tags=["run", "mocap"],
+                    type_label="Clip", display=[["Action", "run"], ["Actor", "genman"]],
+                    description="A run."),
+        make_record(poster, id="b", name="walk_b", category="locomotion", tags=["walk"], type_label="Clip"),
+        make_record(poster, id="c", name="punch_c", category="combat", tags=["punch", "mocap"],
+                    type_label="Clip", studio="north"),
+    ]
+
+
+@pytest.fixture
+def window(app, records):
+    w = GalleryWindow(title="Test")
+    w.gallery.set_items(records)
+    w.resize(1000, 700)
+    w.show()
+    spin(app)
+    yield w
+    w.gallery._poll_timer.stop()
+    w.close()
+    w.deleteLater()
+    spin(app)
+
+
+# ---------------------------------------------------------------- pure helpers
+def test_detail_rows_prefer_display_then_plain_metadata(records):
+    a = GalleryItem.from_dict(records[0])
+    c = GalleryItem.from_dict(records[2])
+    assert detail_rows(a) == [("Action", "run"), ("Actor", "genman")]
+    rows = dict(detail_rows(c))
+    assert rows["Studio"] == "north"
+    assert "Category" not in rows and "Type label" not in rows       # plumbing stays hidden
+
+
+def test_poster_is_thumbnail_else_the_image(poster):
+    img = GalleryItem.from_dict(make_record(poster, id="i"))
+    mov = GalleryItem.from_dict(make_record("/m/clip.mov", id="m"))
+    thumbed = GalleryItem.from_dict(make_record("/m/clip.mov", id="t", thumbnail=poster))
+    assert poster_path(img) == poster
+    assert poster_path(mov) is None and item_media(mov) is None
+    assert poster_path(thumbed) == poster
+    assert isinstance(item_media(img), oui.Media)
+
+
+# ---------------------------------------------------------------- window
+def test_window_is_made_of_oui_parts(window):
+    b = window.browser
+    assert isinstance(window, oui.Window)
+    assert isinstance(b.grid, oui.Grid)
+    assert isinstance(b.toolbar, oui.ViewToolbar)
+    assert isinstance(b.split, oui.Split)
+    assert isinstance(b.log, oui.Log)
+    assert window.count.text() == "3 items"
+
+
+def test_toolbar_search_and_count(app, window):
+    window.gallery.set_query("mocap")
+    spin(app)
+    assert [it.id for it in window.gallery.visible_items()] == ["a", "c"]
+    assert window.count.text() == "2 of 3 items"
+
+
+def test_filters_category_and_tags(app, window):
+    state = window.browser.filter_state
+    state.setFilter(CATEGORY, OptionFilter(operator="any", values=("locomotion",)))
+    spin(app)
+    assert [it.id for it in window.gallery.visible_items()] == ["a", "b"]
+    state.setFilter(TAGS, MultiFilter(operator="none", values=("mocap",)))
+    spin(app)
+    assert [it.id for it in window.gallery.visible_items()] == ["b"]
+    assert window.count.text() == "1 of 3 items"
+
+
+def test_filters_can_be_left_out_or_extended(app, records):
+    from oui.filters import ColumnBuilder
+
+    plain = GalleryBrowser(filters=None)
+    assert plain.filter_state is None
+    studio = ColumnBuilder(GalleryItem).option(
+        "studio", accessor=lambda it: it.metadata.get("studio"), label="Studio").build()
+    extra = GalleryBrowser(filters=gallery_filters(extra=[studio]))
+    extra.gallery.set_items(records)
+    extra.filter_state.setFilter(studio, OptionFilter(operator="any", values=("north",)))
+    spin(app)
+    assert [it.id for it in extra.gallery.visible_items()] == ["c"]
+    assert [c.id for c in gallery_filters().all()] == [TYPE.id, "category", "source", "tags"]
+
+
+def test_details_follow_the_current_item(app, window):
+    details = window.browser.details
+    assert details.item() is None
+    window.gallery.select("a")
+    spin(app, lambda: details.item() is not None)
+    assert details.item().id == "a"
+    assert details.name.text() == "run_a"
+    assert details.kind.text() == "Clip"
+    assert details.description.text() == "A run."
+    labels = [w.text() for w in details._fields.findChildren(oui.Label)]
+    assert labels[:4] == ["Action", "run", "Actor", "genman"]
+    badges = [w.text() for w in details._tags.findChildren(oui.Badge)]
+    assert badges == ["run", "mocap"]
+    window.gallery.select("b")
+    spin(app, lambda: details.item().id == "b")
+    assert not details.description.isVisibleTo(details)
+
+
+def test_export_button_follows_the_default_exporter(app, window):
+    assert window.export_button is None
+    window.gallery.register_exporter(lambda it: None, label="Ingest")
+    assert window.export_button is not None and window.export_button.text() == "Ingest"
+    other = window.gallery.register_exporter(lambda it: None, label="Publish", default=True)
+    assert window.export_button.text() == "Publish"
+    window.gallery.unregister_exporter(other)
+    assert window.export_button.text() == "Ingest"
+
+
+def test_double_click_runs_the_default_action_added_later(app, window):
+    opened = []
+    activate = window.gallery.activate()
+    assert not activate.state([window.gallery.rows.row("a")]).enabled   # nothing to run yet
+    window.gallery.add_action("Open", lambda items: opened.extend(i.id for i in items), default=True)
+    assert activate.state([window.gallery.rows.row("a")]).title == "Open"
+    activate.trigger([window.gallery.rows.row("a")])
+    assert opened == ["a"]
+
+
+def test_log_shows_gallery_messages(app, window):
+    window.gallery.logMessage.emit("hello from a source")
+    spin(app)
+    assert "hello from a source" in window.browser.log.text()
+
+
+def test_reload_command_loads_sources_again(app):
+    w = GalleryWindow()
+    held = [make_record("/x/a.png", id="a")]
+    w.gallery.add_source(RecordsSource(lambda: list(held), name="pub"))
+    spin(app, lambda: len(w.gallery.rows.rows()) == 1)
+    held.append(make_record("/x/b.png", id="b"))
+    w.browser.reload_command.trigger([])
+    spin(app, lambda: len(w.gallery.rows.rows()) == 2)
+    assert w.count.text() == "2 items"
+    w.gallery._poll_timer.stop()
+    w.deleteLater()
+
+
+def test_details_pane_alone(app, records):
+    pane = DetailsPane(rows=lambda it: [("Name", it.name)])
+    pane.setItem(GalleryItem.from_dict(records[1]))
+    assert [w.text() for w in pane._fields.findChildren(oui.Label)] == ["Name", "walk_b"]
+    pane.setItem(None)
+    assert pane._empty.isVisibleTo(pane)

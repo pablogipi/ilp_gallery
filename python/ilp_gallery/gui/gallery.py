@@ -61,12 +61,14 @@ class Gallery(QtCore.QObject):
         sourceLoaded: A source loaded: the source and its item count.
         sourceFailed: A source's load failed: the source and the error text.
         exportFinished: An export ended: the exporter, items done, items failed.
+        commandsChanged: An exporter or an action was added or removed.
     """
 
     logMessage = QtCore.Signal(str)
     sourceLoaded = QtCore.Signal(object, int)
     sourceFailed = QtCore.Signal(object, str)
     exportFinished = QtCore.Signal(object, int, int)
+    commandsChanged = QtCore.Signal()
 
     POLL_TICK_MS = 1000
 
@@ -95,6 +97,11 @@ class Gallery(QtCore.QObject):
         self.command_template = ""
         self.command_shell = True
         self._template_exporter: CommandExporter | None = None
+        self._activate = oui.Command(
+            lambda items: self._activate_title(),
+            run=lambda items: self._activate_run(items),
+            enabled=lambda items: self._activate_enabled(items),
+        )
         self._poll_timer = QtCore.QTimer(self, interval=self.POLL_TICK_MS)
         self._poll_timer.timeout.connect(self._poll_sources)
         self._poll_timer.start()
@@ -334,6 +341,7 @@ class Gallery(QtCore.QObject):
         self._exporters.append(ex)
         if default or self._default_exporter is None:
             self._default_exporter = ex
+        self.commandsChanged.emit()
         return ex
 
     def unregister_exporter(self, exporter: Exporter) -> None:
@@ -342,6 +350,7 @@ class Gallery(QtCore.QObject):
         self._export_commands.pop(id(exporter), None)
         if self._default_exporter is exporter:
             self._default_exporter = self._exporters[0] if self._exporters else None
+        self.commandsChanged.emit()
 
     def exporters(self, items: list[GalleryItem] | None = None) -> list[Exporter]:
         """The exporters, and the command template's; those accepting every one of
@@ -390,6 +399,7 @@ class Gallery(QtCore.QObject):
             self._keyed.append(cmd)
         if default:
             self._default_action = cmd
+        self.commandsChanged.emit()
         return cmd
 
     def remove_action(self, command: oui.Command) -> None:
@@ -399,6 +409,7 @@ class Gallery(QtCore.QObject):
             self._keyed.remove(command)
         if self._default_action is command:
             self._default_action = None
+        self.commandsChanged.emit()
 
     def actions(self) -> list[oui.Command]:
         return list(self._actions)
@@ -406,6 +417,28 @@ class Gallery(QtCore.QObject):
     def activate_command(self) -> oui.Command | None:
         """What double-click and Enter run: the default action, else the default exporter."""
         return self._default_action or self.export_command()
+
+    def activate(self) -> oui.Command:
+        """One Command, the same for the gallery's life, that runs ``activate_command()``
+        as it is when the user double-clicks: give it to a view's ``activate=``, which
+        can't be changed once the view is built."""
+        return self._activate
+
+    def _activate_title(self) -> str:
+        cmd = self.activate_command()
+        return cmd.state([]).title if cmd is not None else "Open"
+
+    def _activate_enabled(self, items) -> bool | oui.Off:
+        cmd = self.activate_command()
+        if cmd is None:
+            return oui.Off("Nothing runs on double-click")
+        state = cmd.state(list(items))
+        return True if state.enabled else oui.Off(state.reason or "Not for these items")
+
+    def _activate_run(self, items) -> None:
+        cmd = self.activate_command()
+        if cmd is not None:
+            cmd.trigger(list(items))
 
     def shortcut_commands(self) -> list[oui.Command]:
         """Every Command with a key, for a view's ``shortcuts=``."""
