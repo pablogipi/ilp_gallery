@@ -339,9 +339,9 @@ def test_actions_menu_and_activate(app, gallery):
     ex = gallery.register_exporter(lambda it: None, label="Ingest")
 
     assert gallery.activate_command() is open_cmd
-    assert gallery.shortcut_commands() == [refresh]
+    assert gallery.shortcut_commands() == [refresh, gallery._copy_paths, gallery._copy_command]
     sections = gallery.menu()
-    assert [type(s).__name__ for s in sections] == ["Section", "Section"]
+    assert [type(s).__name__ for s in sections] == ["Section", "Section", "Section"]   # actions, copy, export
 
     open_cmd.trigger([gallery.rows.row("b")])
     assert opened == ["b"]

@@ -30,12 +30,13 @@ import time
 from typing import Callable, Iterable
 
 import oui
-from PySide6 import QtCore
+from PySide6 import QtCore, QtGui
 
-from ..core.exporters import CommandExporter, Exporter
+from ..core.exporters import CommandExporter, Exporter, format_command
 from ..core.item import GalleryItem
 from ..core.library import GalleryLibrary
 from ..core.source import Changes, DataSource, source_for_path
+from ..core.viewer import NOT_FOUND_HINT, Viewer
 from ..drag import DragHandler, build_mime, current_host
 from .commands import ItemsCallback, action_command, exporter_command
 from .search import make_search_rule
@@ -110,6 +111,30 @@ class Gallery(QtCore.QObject):
         self.command_template = ""
         self.command_shell = True
         self._template_exporter: CommandExporter | None = None
+        self.viewer = Viewer()
+        self._view = oui.Command(
+            lambda items: f"View ({len(items)})" if len(items) > 1 else "View",
+            icon="UI_play",
+            run=lambda items: self.view(items),
+            enabled=lambda items: any(self.viewer.can_view(it) for it in items)
+            or oui.Off("Nothing to view for these items"),
+        )
+        self._copy_paths = oui.Command(
+            lambda items: "Copy paths" if len(items) > 1 else "Copy path",
+            icon="UI_copy", shortcut="Ctrl+C", run=lambda items: self.copy_paths(items))
+        self._copy_command = oui.Command(
+            "Copy export command", shortcut="Ctrl+Shift+C",
+            visible=lambda items: bool(self.command_template),
+            run=lambda items: self.copy_command(items))
+        self._rescan = oui.Command(
+            "Rescan", icon="UI_history", needs_rows=False,
+            tooltip="Scan the libraries on disk again, then reload them",
+            visible=lambda items: any(s.can_rebuild() for s in self.sources),
+            prepare=lambda items: [s for s in self.sources if s.can_rebuild()],
+            work=self._rescan_work,
+            item=lambda items, line: self.logMessage.emit(str(line)),
+            done=lambda items, rebuilt: [self.reload_source(s) for s in rebuilt or ()],
+        )
         self._activate = oui.Command(
             lambda items: self._activate_title(),
             run=lambda items: self._activate_run(items),
@@ -472,6 +497,85 @@ class Gallery(QtCore.QObject):
         values = state.values(self.nav_column)
         return values[0] if values else None
 
+    # ------------------------------------------------------------ view and copy
+    def set_view_command(self, template: str | None, *, shell: bool = True, field: str | None = None) -> None:
+        """How View opens items in an external player: ``"rv {previews}"`` (every chosen
+        item in one RV), ``"rez-env rv -- rv {previews}"``; see ``core.viewer``.
+        Double-click views when there is no default action. "" or None turns it off."""
+        self.viewer = Viewer((template or "").strip(), shell=shell, field=field)
+        self.commandsChanged.emit()
+
+    def view_command(self) -> oui.Command:
+        """View the selected items (the menu's View, double-click)."""
+        return self._view
+
+    def view(self, items: list[GalleryItem] | None = None) -> int:
+        """Open ``items`` (default: the selection) with the view command. Returns how
+        many players were started; one that fails right away is reported in the log."""
+        items = list(items if items is not None else self.selected_items())
+        if not self.viewer:
+            self.logMessage.emit("No view command set (set_view_command).")
+            return 0
+        started = 0
+        for cmd in self.viewer.commands(items):
+            try:
+                launch = self.viewer.launch(cmd)
+            except (OSError, ValueError) as exc:
+                hint = NOT_FOUND_HINT if isinstance(exc, FileNotFoundError) else ""
+                self.logMessage.emit(f"ERROR view: {cmd}: {exc}{hint}")
+                continue
+            self.logMessage.emit(f"View: {cmd}")
+            QtCore.QTimer.singleShot(self.LAUNCH_CHECK_MS, lambda launch=launch: self._check_launch(launch))
+            started += 1
+        return started
+
+    LAUNCH_CHECK_MS = 2500
+
+    def _check_launch(self, launch) -> None:
+        failure = launch.failure()
+        if failure:
+            self.logMessage.emit(f"ERROR view: {failure}")
+
+    def copy_paths(self, items: list[GalleryItem] | None = None) -> str:
+        """Put the paths of ``items`` (default: the selection) on the clipboard, one a line."""
+        items = list(items if items is not None else self.selected_items())
+        text = "\n".join(it.path for it in items)
+        if text:
+            QtGui.QGuiApplication.clipboard().setText(text)
+        return text
+
+    def copy_command(self, items: list[GalleryItem] | None = None) -> str:
+        """Put the export command of ``items`` on the clipboard (one per line); their
+        paths when there is no command template. Returns the text."""
+        items = list(items if items is not None else self.selected_items())
+        if not items:
+            return ""
+        if self.command_template:
+            text = "\n".join(format_command(self.command_template, it) for it in items)
+        else:
+            text = "\n".join(it.path for it in items)
+        QtGui.QGuiApplication.clipboard().setText(text)
+        what = "command" if self.command_template else "path"
+        self.logMessage.emit(f"Copied the {what}{'s' if len(items) > 1 else ''} of "
+                             f"{oui.plural(len(items), 'item')}")
+        return text
+
+    # ------------------------------------------------------------ rescan
+    def rescan_command(self) -> oui.Command:
+        """Rebuild the sources that can (e.g. Megascans scans disk again), in a worker,
+        then reload them. Hidden when no source can."""
+        return self._rescan
+
+    def _rescan_work(self, task: oui.Task, sources: list[DataSource]) -> list[DataSource]:
+        done = []
+        for src in sources:
+            task.check()
+            task.emit(f"Rescanning {src.label}…")
+            src.rebuild(progress=lambda a, b: task.report(a / b if b else None, text=f"{src.label}: {a}/{b}"),
+                        log=task.emit)
+            done.append(src)
+        return done
+
     # ------------------------------------------------------------ exporters
     def register_exporter(
         self,
@@ -620,8 +724,13 @@ class Gallery(QtCore.QObject):
         return list(self._actions)
 
     def activate_command(self) -> oui.Command | None:
-        """What double-click and Enter run: the default action, else the default exporter."""
-        return self._default_action or self.export_command()
+        """What double-click and Enter run: the default action, else View when a view
+        command is set, else the default exporter."""
+        if self._default_action is not None:
+            return self._default_action
+        if self.viewer:
+            return self.view_command()
+        return self.export_command()
 
     def activate(self) -> oui.Command:
         """One Command, the same for the gallery's life, that runs ``activate_command()``
@@ -650,17 +759,20 @@ class Gallery(QtCore.QObject):
         keyed = list(self._keyed)
         if self._favourite_command is not None:
             keyed.append(self._favourite_command)
-        return keyed
+        return keyed + [self._copy_paths, self._copy_command]
 
     def menu(self, target: oui.Target | None = None) -> list[oui.Command | oui.Section]:
         """The row menu, for a view's ``menu=``: the actions and Favourite, then the
         exporters."""
         sections: list[oui.Command | oui.Section] = []
         first = list(self._actions)
+        if self.viewer:
+            first.append(self.view_command())
         if self._favourite_command is not None:
             first.append(self._favourite_command)
         if first:
             sections.append(oui.Section(first))
+        sections.append(oui.Section([self._copy_paths, self._copy_command]))
         exs = self.exporters()
         if exs:
             sections.append(oui.Section([self.exporter_command(e) for e in exs], title="Export"))

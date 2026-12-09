@@ -22,7 +22,7 @@ from typing import Callable
 
 import oui
 from oui.filters import Columns
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.item import GalleryItem
 from .details import DetailsPane
@@ -48,6 +48,9 @@ class GalleryBrowser(QtWidgets.QWidget):
             ``MediaCache`` by default.
         badges: An item's badge icon names (``GalleryGrid``), after the star.
         tile_width: The tiles' starting width; None for the theme's.
+        title: The name under a tile, in list rows and the drawer: an item field, or a
+            function of the item (e.g. a short form of a long published name); the
+            full name stays in the tooltip.
         tree: Whether to show the category tree (then Filters has no Category of
             its own: the tree is the category filter).
         favourites: The gallery's favourites list key (``Gallery.enable_favourites``);
@@ -69,6 +72,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
         badges: Badges | None = None,
         tile_width: int | None = None,
+        title: str | Callable[[GalleryItem], str] = "name",
         tree: bool = True,
         favourites: str | bool | None = True,
         drawer: bool | dict = False,
@@ -92,13 +96,35 @@ class GalleryBrowser(QtWidgets.QWidget):
             rows.setFilters(self.filter_state)
 
         media = media if media is not None else self.gallery.media_cache.media
+        self.title_of = title if callable(title) else (lambda item, f=title: str(item.value(f)))
+        self._media = media
         self.grid = GalleryGrid(
             self.gallery,
+            title=self._title_column(),
             media=media,
             badges=self._badges_with_star(badges),
             tile_width=tile_width,
             empty=oui.Empty("No items", icon="UI_grid", text="Nothing loaded yet."),
         )
+        self.list = oui.List(
+            rows,
+            title=self._title_column(),
+            subtitle=oui.Column("type_label", "Type", value=lambda item: item.type_label),
+            icon=self._list_icon,
+            empty=oui.Empty("No items", icon="UI_list", text="Nothing loaded yet."),
+            menu=self.gallery.menu,
+            activate=self.gallery.activate(),
+            shortcuts=self.gallery.shortcut_commands(),
+        )
+        self._icons: dict[str, QtGui.QIcon] = {}
+        self.views = QtWidgets.QStackedWidget()
+        self.views.addWidget(self.grid)
+        self.views.addWidget(self.list)
+        self.view_toggle = oui.Command(
+            lambda items: "Show as list" if self.viewMode() == "grid" else "Show as tiles",
+            icon=lambda items: "UI_list" if self.viewMode() == "grid" else "UI_grid",
+            needs_rows=False, shortcut="Ctrl+L",
+            run=lambda items: self.setViewMode("list" if self.viewMode() == "grid" else "grid"))
         theme_width = self.grid.tileWidth() if tile_width is None else None
         self.reload_command = oui.Command(
             "Reload", icon="UI_refresh", run=lambda items: self.gallery.reload(),
@@ -108,7 +134,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.grid,
             search_placeholder=SEARCH_PLACEHOLDER,
             filters=show_filters,
-            commands=[self.reload_command],
+            commands=[self.reload_command, self.gallery.rescan_command(), self.view_toggle],
         )
         self.wheel = TileSizeWheel(TILE_MIN, TILE_MAX, self.grid.tileWidth())
         if theme_width is not None:
@@ -125,18 +151,20 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.tree = CategoryTree(self.gallery) if tree else None
         self.drawer: Drawer | None = None
         if drawer:
-            self.drawer = Drawer(self.gallery, **(drawer if isinstance(drawer, dict) else {}))
+            self.drawer = Drawer(self.gallery, **({"label": self.title_of} | (drawer if isinstance(drawer, dict) else {})))
             self._add_to_drawer = self.gallery.add_action(
                 "Add to drawer", self.drawer.addItems, icon="UI_plus", shortcut="Ctrl+Shift+A",
                 enabled=lambda items: any(not self.drawer.contains(it) for it in items)
                 or oui.Off(f"Already in the {self.drawer.title.lower()}"))
             self.drawer.showRequested.connect(self.show_item)
             self.gallery.commandsChanged.connect(self._drawer_run)
+            self.gallery.commandsChanged.connect(self._drawer_viewer)
             self._drawer_run()
+            self._drawer_viewer()
         self.split = oui.Split(remember=remember)
         if self.tree is not None:
             self.split.add(self.tree, name="categories", collapsible=True)
-        self.split.add(self.grid, name="items", stretch=1)
+        self.split.add(self.views, name="items", stretch=1)
         if self.drawer is not None:
             self.side = oui.Split(orientation="vertical", remember=f"{remember}.side")
             self.side.add(self.drawer, name="drawer", stretch=1)
@@ -159,7 +187,12 @@ class GalleryBrowser(QtWidgets.QWidget):
         top = QtWidgets.QHBoxLayout()
         oui.space(self, top, margins=0, spacing="sm")
         top.addWidget(self.toolbar, 1)
+        self._toolbar_extras = QtWidgets.QHBoxLayout()   # addToolbarWidget / addToolbarLabel
+        oui.space(self, self._toolbar_extras, margins=0, spacing="sm")
+        top.addLayout(self._toolbar_extras)
+        top.setAlignment(self._toolbar_extras, QtCore.Qt.AlignmentFlag.AlignTop)   # with the search row
         top.addWidget(self.wheel, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        self.top = top
         lay.addLayout(top)
         lay.addWidget(self.split, 1)
         lay.addWidget(self.log_pane)
@@ -167,6 +200,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         rows.currentChanged.connect(self._show_current)
         self.gallery.logMessage.connect(self.log.append)
         self.gallery.media_cache.changed.connect(self._show_current)
+        self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
+        self.gallery.commandsChanged.connect(
+            lambda: self.list.setShortcuts(self.gallery.shortcut_commands()))
         self.gallery.pinnedChanged.connect(self.grid.view().viewport().update)
 
         self._state_quiet = False
@@ -201,6 +237,64 @@ class GalleryBrowser(QtWidgets.QWidget):
             if not self.gallery.rows.isShown(item.id) and self.filter_state is not None:
                 self.filter_state.clear()
         self.gallery.select(item.id)
+
+    def _drawer_viewer(self) -> None:
+        """The drawer views its entries when the gallery has a view command."""
+        if self.drawer is None:
+            return
+        drawer, gallery = self.drawer, self.gallery
+        drawer.viewer = (lambda entries: gallery.view([it for it in (drawer.item(e.key) for e in entries) if it])
+                         ) if gallery.viewer else None
+
+    # --- view mode ---------------------------------------------------------
+    def viewMode(self) -> str:
+        """ "grid" (tiles) or "list" (rows)."""
+        return "list" if self.views.currentWidget() is self.list else "grid"
+
+    def setViewMode(self, mode: str) -> None:
+        """Show the items as tiles ("grid") or rows ("list"); selection, the current item,
+        search and filters stay (both views show the same Rows)."""
+        if mode not in ("grid", "list"):
+            raise ValueError(f"view mode must be 'grid' or 'list', not {mode!r}")
+        if mode != self.viewMode():
+            self.views.setCurrentWidget(self.list if mode == "list" else self.grid)
+            self.wheel.setEnabled(mode == "grid")
+            self.view_toggle.refresh()
+            self._state_changed()
+
+    # --- toolbar ------------------------------------------------------------
+    def addToolbarWidget(self, widget: QtWidgets.QWidget) -> None:
+        """Put a tool's own widget in the top bar, before the tile-size wheel."""
+        self._toolbar_extras.addWidget(widget)
+
+    def addToolbarLabel(self, text: str = "", variant: str = "secondary") -> oui.Label:
+        """A label in the top bar (e.g. the host node's path); returns it to update."""
+        label = oui.Label(text, variant=variant, elide=True)
+        label.setToolTip(text)
+        label.ensurePolished()                     # oui's font, before measuring
+        width = label.fontMetrics().horizontalAdvance(text or "M" * 8) + oui.theme(self).px("space.sm")
+        label.setMinimumWidth(min(width, 240))     # elides past that, never squeezed away
+        label.setFixedHeight(oui.theme(self).px("density.control_small"))   # centred on the search row
+        self.addToolbarWidget(label)
+        return label
+
+    def addToolbarCommand(self, command: oui.Command | oui.Section) -> None:
+        """A tool's own Command at the toolbar's end, after Reload (an icon alone when it
+        has one)."""
+        self.toolbar.setCommands([*self.toolbar.commands(), command])
+
+    # --- names ---------------------------------------------------------------
+    def _title_column(self) -> oui.Column:
+        return oui.Column("name", "Name", value=self.title_of, tooltip=lambda item: item.name)
+
+    def _list_icon(self, item: GalleryItem):
+        media = self._media(item)
+        if media is None or not media.poster:
+            return None
+        icon = self._icons.get(media.poster)
+        if icon is None:
+            icon = self._icons[media.poster] = QtGui.QIcon(media.poster)
+        return icon
 
     def _drawer_run(self) -> None:
         """The drawer's foot button: the default exporter on its enabled entries."""
@@ -242,6 +336,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             "version": self.UI_STATE_VERSION,
             "search": self.gallery.query(),
             "tile_width": self.grid.tileWidth(),
+            "view": self.viewMode(),
             "split": self.split.state(),
             "log": not self.log_pane.isCollapsed(),
         }
@@ -271,6 +366,8 @@ class GalleryBrowser(QtWidgets.QWidget):
                 self.split.setState(state["split"])
             if self.drawer is not None and isinstance(state.get("side"), dict):
                 self.side.setState(state["side"])
+            if state.get("view") in ("grid", "list"):
+                self.setViewMode(state["view"])
             if isinstance(state.get("tile_width"), int):
                 self.grid.setTileWidth(state["tile_width"])
             if isinstance(state.get("log"), bool):
