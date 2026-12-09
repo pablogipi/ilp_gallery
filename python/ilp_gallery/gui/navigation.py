@@ -116,7 +116,7 @@ class CategoryTree(QtWidgets.QWidget):
         self._recount = QtCore.QTimer(self, singleShot=True, interval=120)
         self._recount.timeout.connect(self.recount)
         g = gallery.rows
-        g.rowsChanged.connect(self._rebuild.start)
+        g.rowsChanged.connect(self._rows_changed)
         g.searchChanged.connect(self._recount.start)
         g.filtersChanged.connect(self._filters_changed)
         gallery.pinnedChanged.connect(self._rebuild.start)
@@ -124,6 +124,15 @@ class CategoryTree(QtWidgets.QWidget):
         gallery.sourceFailed.connect(self._rebuild.start)
         self.rows.currentChanged.connect(self._picked)
         self.refresh()
+
+    def _rows_changed(self, *args) -> None:
+        """Rebuild soon; while items stream in, every half second at most (each
+        rebuild goes over every item)."""
+        if self.gallery.is_loading():
+            if not self._rebuild.isActive():
+                self._rebuild.start(500)
+        else:
+            self._rebuild.start(80)
 
     # -- looks -----------------------------------------------------------
     def _icon(self, node: dict) -> str | None:
@@ -190,8 +199,9 @@ class CategoryTree(QtWidgets.QWidget):
         """Rebuild the nodes, keeping the picked node and what was expanded.
 
         The picked node is the gallery's: a node restored before its items loaded
-        stays picked (showing nothing) while the gallery loads, and is shown once it
-        appears; once loading is over, a node that isn't there goes back to All."""
+        stays picked (showing nothing) while the gallery loads or has nothing yet, and
+        is shown once it appears; once items are loaded, a node that isn't there goes
+        back to All."""
         picked = self.gallery.navigation() or ALL
         expanded = set(self.expanded()) | self._pending_expanded
         self._syncing = True
@@ -204,8 +214,8 @@ class CategoryTree(QtWidgets.QWidget):
             self._select(picked if self._has(picked) else ALL)
         finally:
             self._syncing = False
-        if picked and not self._has(picked) and not self.gallery.is_loading():
-            self.gallery.navigate(None)         # its node is gone: back to All
+        if picked and not self._has(picked) and not self.gallery.is_loading() and len(self.gallery.library):
+            self.gallery.navigate(None)         # its node is gone: back to All (none yet: held)
 
     def expanded(self) -> list[str]:
         """The keys of the open branches (oui's ``Rows.expanded()`` gives the rows)."""

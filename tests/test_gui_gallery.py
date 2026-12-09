@@ -364,3 +364,32 @@ def test_a_grid_shows_the_gallery(app, gallery):
     gallery.set_query("b")
     assert [it.id for it in gallery.visible_items()] == ["b"]
     grid.close()
+
+
+def test_first_load_streams_batches_and_reload_keeps_rows(app, tmp_path):
+    import json as _json
+    from ilp_gallery.gui import Gallery
+    p = tmp_path / "big.json"
+    p.write_text(_json.dumps({"items": [{"path": f"/m/{i}.png", "id": f"i{i}"} for i in range(500)]}))
+    g = Gallery()
+    g.STREAM_FIRST, g.STREAM_BATCH = 50, 100
+    sizes = []
+    g.rows.rowsChanged.connect(lambda *a: sizes.append(len(g.rows.rows())))
+    g.load(str(p))
+    end = time.monotonic() + 10
+    while len(g.rows.rows()) < 500 or g.is_loading():
+        app.processEvents()
+        assert time.monotonic() < end
+    assert any(0 < n < 500 for n in sizes)                 # some tiles before the rest
+    assert len(g.library) == 500
+    assert not g._streaming
+    sizes.clear()
+    g.reload()                                             # a reload swaps in the whole set
+    end = time.monotonic() + 10
+    while g.is_loading():
+        app.processEvents()
+        assert time.monotonic() < end
+    app.processEvents()
+    assert all(n == 500 for n in sizes) and len(g.rows.rows()) == 500
+    g._poll_timer.stop()
+    g.deleteLater()

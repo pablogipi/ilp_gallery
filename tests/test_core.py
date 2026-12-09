@@ -195,3 +195,32 @@ def test_lazy_index_is_built_on_the_first_search():
     assert set(lib.search("hero")) == {"/a/walk.mov", "/a/hero_jump.mov"}
     lib.remove(["/a/walk.mov"])
     assert lib.search("tag:hero") == []
+
+
+def test_library_files_are_read_record_by_record(tmp_path):
+    import gzip as _gzip
+    from ilp_gallery.core.source import JsonFileSource, iter_records_from_json, records_from_json
+    body = {"source": "x", "root": "/r", "items": [{"path": "a.png", "id": "a"}, {"path": "/abs/b.png"}],
+            "after": 1}
+    p = tmp_path / "lib.json.gz"
+    p.write_bytes(_gzip.compress(json.dumps(body, indent=1).encode()))
+    header = {}
+    it = iter_records_from_json(str(p), header)
+    first = next(it)
+    assert first["path"] == str(tmp_path / "a.png")            # relative to the file
+    assert header == {"source": "x", "root": "/r"}               # what came before the items
+    assert [r["path"] for r in it] == ["/abs/b.png"]
+    assert header["after"] == 1
+    recs, head = records_from_json(str(p))
+    assert len(recs) == 2 and head == {"source": "x", "root": "/r", "after": 1}
+    # a top-level list, one record, a broken file (keeps what came before)
+    (tmp_path / "list.json").write_text(json.dumps([{"path": "/l.png"}]))
+    assert [r["path"] for r in iter_records_from_json(str(tmp_path / "list.json"))] == ["/l.png"]
+    (tmp_path / "one.json").write_text(json.dumps({"path": "/one.png", "name": "one"}))
+    one_head = {}
+    assert [r["name"] for r in iter_records_from_json(str(tmp_path / "one.json"), one_head)] == ["one"]
+    assert one_head == {}
+    (tmp_path / "bad.json").write_text('{"items": [{"path": "/ok.png"}, {"path": ')
+    assert [r["path"] for r in iter_records_from_json(str(tmp_path / "bad.json"))] == ["/ok.png"]
+    src = JsonFileSource(str(p))
+    assert [r.get("id") for r in src.iter_load()] == ["a", None] and src.header["root"] == "/r"

@@ -109,6 +109,7 @@ class Gallery(QtCore.QObject):
         self._drag_handlers: list[DragHandler] = []
         self._host: str | None = None
         self._media_cache = None
+        self._streaming = False             # the load running streams its rows
         self.show_paths = True              # False: no Copy path (users who never need files)
         self.command_template = ""
         self.command_shell = True
@@ -199,20 +200,39 @@ class Gallery(QtCore.QObject):
             if not self._pending:
                 return None
         outcome: dict[str, list] = {"loaded": [], "failed": []}
-        job = self.rows.load(lambda task: self._fetch(task, outcome))
+        self._load_started = time.monotonic()
+        # Nothing shown yet (or still streaming): stream, so the first tiles show as soon
+        # as they're read. Otherwise load: a reload keeps what's shown until it's done.
+        streaming = self._streaming or not len(self.rows.rows())
+        if streaming:
+            job = self.rows.stream(lambda task: self._fetch(task, outcome, stream=True))
+        else:
+            job = self.rows.load(lambda task: self._fetch(task, outcome))
+        self._streaming = streaming
         self._load_job = job
         job.finished.connect(lambda: self._loaded(job, outcome))
         return job
 
-    def _fetch(self, task: oui.Task, outcome: dict[str, list]) -> list[GalleryItem]:
+    def _fetch(self, task: oui.Task, outcome: dict[str, list], stream: bool = False) -> list[GalleryItem] | None:
         """In the worker: load each queued source into the library, then hand the
-        library's items to the rows. ``outcome`` collects, for the GUI thread, what
+        library's items to the rows: all at the end, or with ``stream`` in batches as
+        they're made (``task.emit``). ``outcome`` collects, for the GUI thread, what
         loaded and what failed (a Retry runs this again with the same ``outcome``)."""
         with self._pending_lock:
             names = sorted(self._pending)
         loaded: list[tuple[DataSource, int]] = []
         failed: list[tuple[DataSource, str]] = []
         outcome["loaded"], outcome["failed"] = loaded, failed
+        emitted: set[str] = set()
+
+        def emit(items: list[GalleryItem]) -> None:
+            fresh = [it for it in items if it.id not in emitted]
+            emitted.update(it.id for it in fresh)
+            if fresh:
+                task.emit(fresh)
+
+        if stream:      # the rows start empty: first what other sources already have
+            emit([it for it in self.library if it.source not in names])
         for n, name in enumerate(names):
             task.check()
             src = self.library.source(name)
@@ -222,7 +242,10 @@ class Gallery(QtCore.QObject):
                 continue
             task.report(n / len(names), text=f"Loading {src.label}")
             try:
-                items = self.library.prepare(src, src.load())
+                if stream:
+                    items = self._stream_source(task, src, emit)
+                else:
+                    items = self.library.prepare(src, src.load())
                 task.check()
                 count = self.library.apply(src, items, reset=True)
             except oui.Cancelled:
@@ -239,13 +262,49 @@ class Gallery(QtCore.QObject):
             # the error page, with Retry, only when there is nothing at all to show:
             # items an earlier, cancelled load put in the library still show
             raise SourcesFailed("; ".join(f"{s.label}: {e}" for s, e in failed))
+        if stream:
+            emit(list(self.library))           # anything not handed over yet
+            return None
         return list(self.library)
+
+    #: items per streamed batch: a small first one, so the first tiles show at once
+    STREAM_FIRST, STREAM_BATCH = 200, 2000
+    STREAM_PAUSE = 0.01                 # seconds the worker steps aside after a batch
+
+    def _stream_source(self, task: oui.Task, src: DataSource, emit) -> list[GalleryItem]:
+        """Read ``src`` and put its items in the library and the rows a batch at a time;
+        returns them all (the caller drops the source's items that are gone)."""
+        items: list[GalleryItem] = []
+        chunk: list = []
+        size = self.STREAM_FIRST
+
+        def hand_over() -> None:
+            task.check()
+            batch = self.library.prepare(src, chunk)
+            self.library.apply(src, batch)
+            emit(batch)
+            # let the GUI thread take the batch and paint it: Python runs one thread at
+            # a time, and drawing tiles calls into Python many times
+            time.sleep(self.STREAM_PAUSE * (5 if not items else 1))
+            items.extend(batch)
+
+        for rec in src.iter_load():              # library files are parsed record by record
+            chunk.append(rec)
+            if len(chunk) >= size:
+                hand_over()
+                chunk, size = [], self.STREAM_BATCH
+        if chunk:
+            hand_over()
+        return items
 
     def _loaded(self, job: oui.Job, outcome: dict[str, list]) -> None:
         """In the GUI thread, once a load ends: report each source."""
         if self._load_job is job:
             self._load_job = None
+            self._streaming = False
+        took = time.monotonic() - getattr(self, "_load_started", time.monotonic())
         for src, count in outcome["loaded"]:
+            self.logMessage.emit(f"{src.label}: {oui.plural(count, 'item')} loaded ({took:.1f} s)")
             self.sourceLoaded.emit(src, count)
             self._check_outdated(src, count)
         for src, error in outcome["failed"]:

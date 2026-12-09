@@ -130,7 +130,8 @@ def test_a_node_restored_before_loading_is_picked_once_loaded(app):
     b = make(app, load=False)
     b.setUiState({"filters": {"version": 1, "filters": [
         {"column": "category_tree", "type": "multi_option", "operator": "any", "values": ["Surfaces › Rock › Beach"]}]}})
-    spin(app)
+    end = time.monotonic() + 0.3                                     # past the tree's rebuild timer
+    spin(app, lambda: time.monotonic() > end)
     assert b.gallery.navigation() == "Surfaces › Rock › Beach"      # held while nothing is loaded
     b.gallery.add_source(RecordsSource(records(), name="ms"))
     spin(app, lambda: b.tree.current() == "Surfaces › Rock › Beach")

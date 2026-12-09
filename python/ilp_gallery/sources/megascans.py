@@ -543,6 +543,21 @@ def build_library_json(output: str, root: str = DEFAULT_ROOT, full: bool = False
 from ..core.source import JsonFileSource  # noqa: E402  (core never imports this module)
 
 
+def _fixed(rec: dict) -> dict:
+    """A cached record as the current importer writes it: caches built before
+    clean_display existed, and environments once kept in the description."""
+    m = rec.get("metadata") or {}
+    if m.get("importer_version") == IMPORTER_VERSION:
+        return rec                                   # written clean: nothing to fix
+    if "display" in m:
+        m["display"] = clean_display(m["display"])
+    env = [str(m[k]) for k in ("biome", "region") if m.get(k)]
+    if env and rec.get("description") == ", ".join(env):
+        rec["description"] = ""
+        rec["tags"] = _dedupe(list(rec.get("tags") or []) + env)
+    return rec
+
+
 class MegascansSource(JsonFileSource):
     """The Megascans download library as a gallery source.
 
@@ -559,22 +574,15 @@ class MegascansSource(JsonFileSource):
         self.root = root or DEFAULT_ROOT
 
     def load(self):
+        return list(self.iter_load())
+
+    def iter_load(self):
         if not os.path.exists(self.path):
             log.info("No Megascans cache at %s yet: building it from %s", self.path, self.root)
             self.rebuild()
-        records = super().load()
+        for rec in super().iter_load():
+            yield _fixed(rec)
         self.root = self.header.get("root") or self.root
-        for rec in records:                          # caches built before clean_display existed
-            m = rec.get("metadata") or {}
-            if m.get("importer_version") == IMPORTER_VERSION:
-                continue                             # written clean: nothing to fix (most of the load time)
-            if "display" in m:
-                m["display"] = clean_display(m["display"])
-            env = [str(m[k]) for k in ("biome", "region") if m.get(k)]
-            if env and rec.get("description") == ", ".join(env):
-                rec["description"] = ""
-                rec["tags"] = _dedupe(list(rec.get("tags") or []) + env)
-        return records
 
     def rebuild(self, progress=None, log=None) -> None:
         import time

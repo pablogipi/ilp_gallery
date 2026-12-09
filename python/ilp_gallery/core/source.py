@@ -45,8 +45,9 @@ import gzip
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from .item import GalleryItem
 
@@ -164,6 +165,12 @@ class DataSource:
         """
         raise NotImplementedError
 
+    def iter_load(self) -> Iterator[Record | GalleryItem]:
+        """``load()`` one record at a time, for UIs that show items while the rest are
+        read. Sources that can read incrementally (library JSON files) override it;
+        by default it is ``load()``."""
+        yield from self.load()
+
     # -- change notification (optional) ---------------------------------
     def poll(self) -> Changes | None:
         """Report changes since the last call (Houdini's ``updatedItemIds``).
@@ -247,29 +254,85 @@ def write_json(path: str, payload: Any, compress: bool | None = None) -> None:
 
 def records_from_json(path: str) -> tuple[list[Record], dict]:
     """(records, header) from one library file. Header = the top-level keys except items."""
+    header: dict = {}
+    return list(iter_records_from_json(path, header)), header
+
+
+def _read_text(path: str) -> str:
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    return raw.decode("utf-8")
+
+
+_WS = re.compile(r"[ \t\n\r]*")
+
+
+def _json_items(text: str, header: dict) -> Iterator[Any]:
+    """The entries of a library file's top-level "items" list, one at a time, as they
+    are parsed; the other top-level keys go into ``header``. A top-level list gives its
+    entries; a single record (a dict with "path" and no "items") gives itself."""
+    dec = json.JSONDecoder()
+    i = _WS.match(text, 0).end()
+    if not text.startswith("{", i):
+        data = json.loads(text)
+        yield from (data if isinstance(data, list) else [data])
+        return
+    i += 1
+    seen_items = False
+    while True:
+        i = _WS.match(text, i).end()
+        if text.startswith("}", i):
+            break
+        key, i = dec.raw_decode(text, i)
+        i = _WS.match(text, i).end()
+        if not text.startswith(":", i):
+            raise ValueError(f"expected ':' at {i}")
+        i = _WS.match(text, i + 1).end()
+        if key == "items" and text.startswith("[", i):
+            seen_items = True
+            i += 1
+            while True:
+                i = _WS.match(text, i).end()
+                if text.startswith("]", i):
+                    i += 1
+                    break
+                entry, i = dec.raw_decode(text, i)
+                yield entry
+                i = _WS.match(text, i).end()
+                if text.startswith(",", i):
+                    i += 1
+        else:
+            header[key], i = dec.raw_decode(text, i)
+        i = _WS.match(text, i).end()
+        if text.startswith(",", i):
+            i += 1
+    if not seen_items and "path" in header:       # a file holding one record
+        record = dict(header)
+        header.clear()
+        yield record
+
+
+def iter_records_from_json(path: str, header: dict | None = None) -> Iterator[Record]:
+    """The records of one library file, one at a time as they are parsed: a UI shows
+    the first ones while the rest are read. The file's other top-level keys go into
+    ``header`` (they come before the items in files this package writes). A file that
+    can't be read is skipped with a warning; one broken half-way keeps what came before."""
+    header = {} if header is None else header
+    base = os.path.dirname(os.path.abspath(path))
     try:
-        data = read_json(path)
+        text = _read_text(path)
+        for rec in _json_items(text, header):
+            if not isinstance(rec, dict) or "path" not in rec:
+                log.warning("Skipping bad record in %s: %r", path, rec)
+                continue
+            p = os.path.expandvars(os.path.expanduser(str(rec["path"])))
+            if not os.path.isabs(p):  # relative media paths resolve against the JSON's folder
+                rec = dict(rec, path=os.path.normpath(os.path.join(base, p)))
+            yield rec
     except (OSError, ValueError) as exc:
         log.warning("Skipping %s: %s", path, exc)
-        return [], {}
-    header: dict = {}
-    if isinstance(data, dict):
-        header = {k: v for k, v in data.items() if k != "items"}
-        data = data.get("items", [data] if "path" in data else [])
-    if not isinstance(data, list):
-        log.warning("Skipping %s: expected a list of records", path)
-        return [], header
-    base = os.path.dirname(os.path.abspath(path))
-    out = []
-    for rec in data:
-        if not isinstance(rec, dict) or "path" not in rec:
-            log.warning("Skipping bad record in %s: %r", path, rec)
-            continue
-        p = os.path.expandvars(os.path.expanduser(str(rec["path"])))
-        if not os.path.isabs(p):  # relative media paths resolve against the JSON's folder
-            rec = dict(rec, path=os.path.normpath(os.path.join(base, p)))
-        out.append(rec)
-    return out, header
 
 
 class JsonFileSource(DataSource):
@@ -311,14 +374,18 @@ class JsonFileSource(DataSource):
         return tuple(stamps)
 
     def load(self):
+        return list(self.iter_load())
+
+    def iter_load(self) -> Iterator[Record]:
         self._stamp = self._stamp_now()
-        records: list[Record] = []
         for f in self.files():
-            recs, header = records_from_json(f)
+            header: dict = {}
+            for rec in iter_records_from_json(f, header):
+                if header and not self.header:
+                    self.header = dict(header)
+                yield rec
             if header and not self.header:
-                self.header = header
-            records += recs
-        return records
+                self.header = dict(header)
 
     def poll(self) -> Changes | None:
         now = self._stamp_now()
