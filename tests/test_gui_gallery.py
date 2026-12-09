@@ -116,6 +116,20 @@ def test_one_broken_source_does_not_hide_the_others(app, gallery):
     assert any("loading failed" in line for line in logs)
 
 
+def test_items_loaded_before_a_failure_still_show(app, gallery):
+    """A load that only had a broken source left (an earlier load took the good one
+    before it was cancelled) shows the library's items, not the error page."""
+    gallery.library.register_source(RecordsSource(recs("a"), name="good"))
+    gallery.library.apply(gallery.library.source("good"), gallery.library.prepare(
+        gallery.library.source("good"), recs("a")), reset=True)
+    failed = []
+    gallery.sourceFailed.connect(lambda s, e: failed.append(s.name))
+    gallery.add_source(Broken())
+    wait(app, lambda: failed and not gallery.is_loading())
+    assert keys(gallery) == ["a"]
+    assert gallery.rows.state != "error"
+
+
 def test_all_sources_failing_is_an_error_with_retry(app, gallery):
     src = Broken()
     gallery.add_source(src)

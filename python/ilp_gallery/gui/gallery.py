@@ -194,7 +194,9 @@ class Gallery(QtCore.QObject):
                 self._pending.discard(name)
             self._last_poll[name] = time.monotonic()
             loaded.append((src, count))
-        if failed and not loaded:
+        if failed and not loaded and not len(self.library):
+            # the error page, with Retry, only when there is nothing at all to show:
+            # items an earlier, cancelled load put in the library still show
             raise SourcesFailed("; ".join(f"{s.label}: {e}" for s, e in failed))
         return list(self.library)
 
