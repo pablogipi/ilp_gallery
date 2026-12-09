@@ -247,7 +247,7 @@ def _size_label(value) -> str:
 
 
 def list_extras(item, shared: bool) -> list[str]:
-    """For ``GalleryWidget(list_extras=...)``: a Megascans asset's physical size,
+    """For ``GalleryBrowser(list_extras=...)`` (and the old ``GalleryWidget``): a Megascans asset's physical size,
     and its ID when other assets have the same name (Quixel names scans by
     material: dozens of "Road", "Old Road"...)."""
     m = item.metadata

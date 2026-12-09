@@ -58,6 +58,10 @@ class GalleryBrowser(QtWidgets.QWidget):
         drawer: Show a drawer (``Drawer``) above the details pane: True, or the
             Drawer's arguments as a dict (``{"key": "name", "title": "Clips"}``).
         details: Whether to show the details pane.
+        list_extras: More of a list row's subtitle, after the type: a function
+            ``(item, name_is_shared) -> [str, ...]``; ``name_is_shared`` says another
+            item has the same name, for galleries full of them
+            (``ilp_gallery.sources.megascans.list_extras``: the size, and the ID then).
         remember: Name under which the split keeps its sizes in this process.
     """
 
@@ -77,6 +81,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         favourites: str | bool | None = True,
         drawer: bool | dict = False,
         details: bool = True,
+        list_extras: Callable[[GalleryItem, bool], list[str]] | None = None,
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -98,6 +103,8 @@ class GalleryBrowser(QtWidgets.QWidget):
         media = media if media is not None else self.gallery.media_cache.media
         self.title_of = title if callable(title) else (lambda item, f=title: str(item.value(f)))
         self._media = media
+        self._list_extras = list_extras
+        self._name_counts: dict[str, int] | None = None     # for list_extras' name_is_shared
         self.grid = GalleryGrid(
             self.gallery,
             title=self._title_column(),
@@ -109,7 +116,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.list = oui.List(
             rows,
             title=self._title_column(),
-            subtitle=oui.Column("type_label", "Type", value=lambda item: item.type_label),
+            subtitle=oui.Column("type_label", "Type", value=self._subtitle),
             icon=self._list_icon,
             empty=oui.Empty("No items", icon="UI_list", text="Nothing loaded yet."),
             menu=self.gallery.menu,
@@ -198,6 +205,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         lay.addWidget(self.log_pane)
 
         rows.currentChanged.connect(self._show_current)
+        rows.rowsChanged.connect(self._names_changed)
         self.gallery.logMessage.connect(self.log.append)
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
@@ -286,6 +294,20 @@ class GalleryBrowser(QtWidgets.QWidget):
     # --- names ---------------------------------------------------------------
     def _title_column(self) -> oui.Column:
         return oui.Column("name", "Name", value=self.title_of, tooltip=lambda item: item.name)
+
+    def _subtitle(self, item: GalleryItem) -> str:
+        if self._list_extras is None:
+            return item.type_label
+        if self._name_counts is None:
+            counts: dict[str, int] = {}
+            for it in self.gallery.library:
+                counts[it.name] = counts.get(it.name, 0) + 1
+            self._name_counts = counts
+        extras = [str(x) for x in self._list_extras(item, self._name_counts.get(item.name, 0) > 1) if x]
+        return " · ".join([item.type_label, *extras]) if item.type_label else " · ".join(extras)
+
+    def _names_changed(self, *args) -> None:
+        self._name_counts = None
 
     def _list_icon(self, item: GalleryItem):
         media = self._media(item)

@@ -108,6 +108,7 @@ class Gallery(QtCore.QObject):
         self._drag_handlers: list[DragHandler] = []
         self._host: str | None = None
         self._media_cache = None
+        self.show_paths = True              # False: no Copy path (users who never need files)
         self.command_template = ""
         self.command_shell = True
         self._template_exporter: CommandExporter | None = None
@@ -121,7 +122,8 @@ class Gallery(QtCore.QObject):
         )
         self._copy_paths = oui.Command(
             lambda items: "Copy paths" if len(items) > 1 else "Copy path",
-            icon="UI_copy", shortcut="Ctrl+C", run=lambda items: self.copy_paths(items))
+            icon="UI_copy", shortcut="Ctrl+C", run=lambda items: self.copy_paths(items),
+            visible=lambda items: self.show_paths)
         self._copy_command = oui.Command(
             "Copy export command", shortcut="Ctrl+Shift+C",
             visible=lambda items: bool(self.command_template),
@@ -536,8 +538,17 @@ class Gallery(QtCore.QObject):
         if failure:
             self.logMessage.emit(f"ERROR view: {failure}")
 
+    def set_show_paths(self, show: bool) -> None:
+        """Whether the menus offer file paths (Copy path); off for galleries whose users
+        never need the files, such as an asset ingest list."""
+        self.show_paths = bool(show)
+        self.commandsChanged.emit()
+
     def copy_paths(self, items: list[GalleryItem] | None = None) -> str:
-        """Put the paths of ``items`` (default: the selection) on the clipboard, one a line."""
+        """Put the paths of ``items`` (default: the selection) on the clipboard, one a line;
+        nothing when ``show_paths`` is off."""
+        if not self.show_paths:
+            return ""
         items = list(items if items is not None else self.selected_items())
         text = "\n".join(it.path for it in items)
         if text:
@@ -548,7 +559,7 @@ class Gallery(QtCore.QObject):
         """Put the export command of ``items`` on the clipboard (one per line); their
         paths when there is no command template. Returns the text."""
         items = list(items if items is not None else self.selected_items())
-        if not items:
+        if not items or not (self.command_template or self.show_paths):
             return ""
         if self.command_template:
             text = "\n".join(format_command(self.command_template, it) for it in items)
