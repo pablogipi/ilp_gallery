@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 name = "ilp_gallery"
 
-version = "0.1.0"
+version = "0.2.0"
 
 description = "Reusable Gallery Widget to build apps"
 
@@ -18,7 +18,6 @@ requires = [
 variants = [
     ["python-3.13"],
     ["python-3.11"],
-    ["python-3.10"],
 ]
 
 
