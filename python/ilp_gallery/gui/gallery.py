@@ -346,6 +346,9 @@ class Gallery(QtCore.QObject):
         """A group pinned at the top of the category tree, under All: Favourites, the
         drawer's items. ``members`` is item ids or ``item -> bool``. Calling again with
         the same label updates it; the tree and the filter follow."""
+        if (not callable(members) and label in self._pinned_ids and set(members) == self._pinned_ids[label]
+                and self._pinned[label][1:] == (icon, order)):
+            return                                    # nothing changed: nothing to re-read
         before = self._pinned_ids.pop(label, None) if label in self._pinned else None
         was_pinned = label in self._pinned
         if callable(members):
@@ -589,10 +592,13 @@ class Gallery(QtCore.QObject):
         icon: str | None = None,
         shortcut: str | None = None,
         needs_rows: bool = True,
+        enabled: Callable[[list[GalleryItem]], bool | oui.Off] | None = None,
     ) -> oui.Command:
         """A menu action receiving the selected items. ``default`` also runs it on
-        double-click and Enter (``activate_command()``)."""
-        cmd = action_command(label, callback, icon=icon, shortcut=shortcut, needs_rows=needs_rows)
+        double-click and Enter (``activate_command()``); ``enabled(items)`` may turn it
+        off with ``oui.Off("why")``."""
+        cmd = action_command(label, callback, icon=icon, shortcut=shortcut, needs_rows=needs_rows,
+                             enabled=enabled)
         self._actions.append(cmd)
         if shortcut:
             self._keyed.append(cmd)

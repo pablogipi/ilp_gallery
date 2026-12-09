@@ -26,6 +26,7 @@ from PySide6 import QtCore, QtWidgets
 
 from ..core.item import GalleryItem
 from .details import DetailsPane
+from .drawer import Drawer
 from .filters import SOURCE, TAGS, TYPE, gallery_filters
 from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
@@ -51,6 +52,8 @@ class GalleryBrowser(QtWidgets.QWidget):
             its own: the tree is the category filter).
         favourites: The gallery's favourites list key (``Gallery.enable_favourites``);
             True for "default", None or False for none.
+        drawer: Show a drawer (``Drawer``) above the details pane: True, or the
+            Drawer's arguments as a dict (``{"key": "name", "title": "Clips"}``).
         details: Whether to show the details pane.
         remember: Name under which the split keeps its sizes in this process.
     """
@@ -65,6 +68,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         tile_width: int | None = None,
         tree: bool = True,
         favourites: str | bool | None = True,
+        drawer: bool | dict = False,
         details: bool = True,
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
@@ -116,11 +120,29 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.favourite_button = oui.Button(fav, variant="ghost", size="sm", rows=rows)
             self.details.addHeaderWidget(self.favourite_button)
         self.tree = CategoryTree(self.gallery) if tree else None
+        self.drawer: Drawer | None = None
+        if drawer:
+            self.drawer = Drawer(self.gallery, **(drawer if isinstance(drawer, dict) else {}))
+            self._add_to_drawer = self.gallery.add_action(
+                "Add to drawer", self.drawer.addItems, icon="UI_plus", shortcut="Ctrl+Shift+A",
+                enabled=lambda items: any(not self.drawer.contains(it) for it in items)
+                or oui.Off(f"Already in the {self.drawer.title.lower()}"))
+            self.drawer.showRequested.connect(self.show_item)
+            self.gallery.commandsChanged.connect(self._drawer_run)
+            self._drawer_run()
         self.split = oui.Split(remember=remember)
         if self.tree is not None:
             self.split.add(self.tree, name="categories", collapsible=True)
         self.split.add(self.grid, name="items", stretch=1)
-        if details:
+        if self.drawer is not None:
+            self.side = oui.Split(orientation="vertical", remember=f"{remember}.side")
+            self.side.add(self.drawer, name="drawer", stretch=1)
+            if details:
+                self.side.add(self.details, name="details", stretch=1, collapsible=True)
+            else:
+                self.details.hide()
+            self.split.add(self.side, name="side", collapsible=True)
+        elif details:
             self.split.add(self.details, name="details", collapsible=True)
         else:
             self.details.hide()
@@ -149,9 +171,41 @@ class GalleryBrowser(QtWidgets.QWidget):
 
         def all_badges(item: GalleryItem) -> list[str]:
             out = [STAR_FILLED] if self.gallery.is_favourite(item) else []
+            drawer = getattr(self, "drawer", None)
+            if drawer is not None and drawer.contains(item):
+                out.append("UI_circle_check" if drawer.enabledFor(item) else "UI_circle")
             return out + (list(badges(item)) if badges else [])
 
         return all_badges
+
+    def show_item(self, item: GalleryItem) -> None:
+        """Select ``item`` in the grid, clearing the search and tree node if they hide it."""
+        if not self.gallery.rows.isShown(item.id):
+            self.gallery.set_query("")
+            self.gallery.navigate(None)
+            if not self.gallery.rows.isShown(item.id) and self.filter_state is not None:
+                self.filter_state.clear()
+        self.gallery.select(item.id)
+
+    def _drawer_run(self) -> None:
+        """The drawer's foot button: the default exporter on its enabled entries."""
+        ex = self.gallery.default_exporter()
+        if ex is None:
+            self.drawer.setRunCommand(None)
+            return
+        export = self.gallery.exporter_command(ex)
+        drawer = self.drawer
+
+        def enabled(_rows):
+            items = drawer.items(enabled_only=True)
+            if not items:
+                return oui.Off("No enabled entries")
+            return export.state(items).enabled or oui.Off(export.state(items).reason or "")
+
+        self.drawer.setRunCommand(oui.Command(
+            lambda _rows: f"{ex.label} ({len(drawer.items(enabled_only=True))})",
+            run=lambda _rows: export.trigger(drawer.items(enabled_only=True)),
+            needs_rows=False, enabled=enabled))
 
     def _show_current(self, *args) -> None:
         self.details.setItem(self.gallery.current_item())

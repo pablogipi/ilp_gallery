@@ -98,11 +98,13 @@ def action_command(
     icon: str | None = None,
     shortcut: str | None = None,
     needs_rows: bool = True,
+    enabled: Callable[[list[GalleryItem]], bool | oui.Off] | None = None,
 ) -> oui.Command:
     """A Command calling ``callback(items)`` in the GUI thread.
 
     ``needs_rows=False`` makes it show with nothing selected too (in the menu of a
-    view's empty space), for actions such as Refresh.
+    view's empty space), for actions such as Refresh. ``enabled(items)`` may turn it
+    off, with ``oui.Off("why")``.
     """
     return oui.Command(
         label,
@@ -110,4 +112,5 @@ def action_command(
         icon=icon,
         shortcut=shortcut,
         needs_rows=needs_rows,
+        enabled=enabled,
     )
