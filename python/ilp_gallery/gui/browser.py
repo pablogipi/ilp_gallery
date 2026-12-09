@@ -223,6 +223,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         rows.currentChanged.connect(self._show_current)
         rows.rowsChanged.connect(self._names_changed)
         self.gallery.logMessage.connect(self.log.append)
+        # a search set from code (restored state, set_query) shows the clear button too
+        self._search_field = self.toolbar.findChild(oui.SearchField)
+        rows.searchChanged.connect(self._follow_search)
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
         self.gallery.commandsChanged.connect(
@@ -416,6 +419,10 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.wheel.setValue(width)
             self.wheel.blockSignals(False)
             self.wheel.update()
+
+    def _follow_search(self, *args) -> None:
+        if self._search_field is not None:
+            P.follow_search(self._search_field)
 
     # --- folded panes ----------------------------------------------------
     def showEvent(self, event: QtGui.QShowEvent) -> None:

@@ -20,6 +20,13 @@ own function::
     dcc.dock(clips_panel, name="my_tool_clips", title="Motion clips")
 
 ``gallery_panel`` is that function for the plain gallery of ``$ILP_GALLERY_LIBRARY``.
+
+A Houdini Python Panel returns ``PaneHolder(make)`` rather than the window itself:
+Houdini goes over a pane's widgets while it sets the pane up, and an oui search box
+lost its clear button to it. The holder builds the window just after::
+
+    def onCreateInterface():
+        return dcc.PaneHolder(my_tool.clips_panel)
 In a host, the window follows the host's text size (``match_host_font``), and its
 UI state is kept in the open scene (``bind_state``).
 """
@@ -30,7 +37,7 @@ import importlib
 from typing import Callable, Iterable
 
 import oui
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ..drag import current_host as host
 from ..hosts import default_sources, install_host_defaults
@@ -38,6 +45,40 @@ from .browser import GalleryWindow
 from .persist import bind_state
 
 _windows: dict[str, GalleryWindow] = {}    # floating windows, kept alive and raised again
+
+
+class PaneHolder(QtWidgets.QWidget):
+    """What a host's Python Panel returns: an empty widget the panel is built into
+    on the next pass of the event loop, once the host has set the pane up (Houdini
+    changes a new pane's widgets: an oui search box lost its clear button to it).
+
+    ``content`` is the panel once built (None before); ``ready`` says when.
+    """
+
+    ready = QtCore.Signal(object)
+
+    def __init__(self, make: Callable[[], QtWidgets.QWidget], parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.content: QtWidgets.QWidget | None = None
+        self._make = make
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        QtCore.QTimer.singleShot(0, self._build)
+
+    def build(self) -> QtWidgets.QWidget:
+        """Build the panel now (once): for code that can't wait for the event loop."""
+        if self.content is None:
+            self.content = self._make()
+            self.layout().addWidget(self.content)
+            self.ready.emit(self.content)
+        return self.content
+
+    def _build(self) -> None:
+        try:
+            self.build()
+        except RuntimeError:                       # the pane closed before it was built
+            pass
 
 
 def host_module(name: str | None = None):

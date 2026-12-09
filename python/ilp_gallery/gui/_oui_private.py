@@ -162,3 +162,16 @@ def toggle_look(button: QtWidgets.QPushButton) -> None:
     button.setProperty("ouiGroupToggle", True)
     button.style().unpolish(button)
     button.style().polish(button)
+
+
+def follow_search(field) -> None:
+    """Show or hide an oui SearchField's clear button for its text: oui does it on
+    typing, not when the search is set from code (a restored state, set_query), so a
+    restored search had no clear button. Public fix: ``SearchField._read_search``
+    calling ``_follow``."""
+    follow = getattr(field, "_follow", None)
+    if follow is not None:
+        try:
+            follow()
+        except RuntimeError:                       # its clear button's Qt side is gone
+            pass

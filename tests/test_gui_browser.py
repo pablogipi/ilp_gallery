@@ -277,3 +277,35 @@ def test_unique_titles_tell_lookalikes_apart(app):
     assert detail_rows(g.library.get("r1"))[0] == ("Actor", "bob")     # display given as a dict
     g._poll_timer.stop()
     b.deleteLater()
+
+
+def test_a_search_set_from_code_shows_the_clear_button(app):
+    from ilp_gallery.gui import GalleryBrowser
+    b = GalleryBrowser()
+    b.setUiState({"search": "run"})               # as a restored state does
+    b.show()
+    for _ in range(10):
+        app.processEvents()
+    field = b.toolbar.findChild(oui.SearchField)
+    assert field.text() == "run" and field._clear.isVisible()
+    b.gallery.set_query("")
+    for _ in range(10):
+        app.processEvents()
+    assert not field._clear.isVisible()
+    b.gallery._poll_timer.stop()
+    b.close()
+    b.deleteLater()
+
+
+def test_pane_holder_builds_its_panel_just_after(app):
+    from ilp_gallery.gui.dcc import PaneHolder
+    made = []
+    holder = PaneHolder(lambda: made.append(1) or QtWidgets.QLabel("panel"))
+    assert holder.content is None and not made          # nothing built yet
+    got = []
+    holder.ready.connect(got.append)
+    for _ in range(5):
+        app.processEvents()
+    assert isinstance(holder.content, QtWidgets.QLabel) and got == [holder.content]
+    assert holder.build() is holder.content and made == [1]   # once
+    holder.deleteLater()
