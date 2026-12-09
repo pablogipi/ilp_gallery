@@ -168,6 +168,7 @@ class GalleryBrowser(QtWidgets.QWidget):
                 enabled=lambda items: any(not self.drawer.contains(it) for it in items)
                 or oui.Off(f"Already in the {self.drawer.title.lower()}"))
             self.drawer.showRequested.connect(self.show_item)
+            self.drawer.currentChanged.connect(self._drawer_current)
             self.gallery.commandsChanged.connect(self._drawer_run)
             self.gallery.commandsChanged.connect(self._drawer_viewer)
             self._drawer_run()
@@ -240,6 +241,11 @@ class GalleryBrowser(QtWidgets.QWidget):
             return out + (list(badges(item)) if badges else [])
 
         return all_badges
+
+    def _drawer_current(self, item: GalleryItem | None) -> None:
+        """A click on a drawer entry selects its item in the gallery (and its details)."""
+        if item is not None:
+            self.show_item(item)
 
     def show_item(self, item: GalleryItem) -> None:
         """Select ``item`` in the grid, clearing the search and tree node if they hide it."""
@@ -444,6 +450,8 @@ class GalleryWindow(oui.Window):
         title: The window's title.
         package: The rez package whose Help and settings the window uses.
         embedded: True inside a host's panel (``oui.dcc.<host>.dock``).
+        quit: A Quit command (Ctrl+Q, in a File menu) that closes the window: None for
+            standalone only (never in a host, where Ctrl+Q is the host's).
         browser: Keyword arguments for the ``GalleryBrowser``.
     """
 
@@ -455,11 +463,21 @@ class GalleryWindow(oui.Window):
         package: str = "ilp_gallery",
         embedded: bool = False,
         match_host_font: bool = False,
+        quit: bool | None = None,
         browser: dict | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(title, package, embedded=embedded,
                          match_host_font=match_host_font, parent=parent)
+        if quit is None:
+            from ..drag import current_host
+            quit = not embedded and current_host() == "standalone"
+        self.quit_command: oui.Command | None = None
+        if quit:
+            self.quit_command = oui.Command("Quit", icon="UI_x", shortcut="Ctrl+Q", needs_rows=False,
+                                            run=lambda items: self.close())
+            self.setShortcuts([self.quit_command])
+            self._add_quit_menu()
         if gallery is None:
             gallery = Gallery(parent=self)
         self.gallery = gallery
@@ -479,6 +497,10 @@ class GalleryWindow(oui.Window):
         gallery.commandsChanged.connect(self._update_export)
         self._update_count()
         self._update_export()
+
+    def _add_quit_menu(self) -> None:
+        """Where Quit shows: a File menu (a subclass with a menu of its own puts it there)."""
+        self.addMenu("&File", commands=[self.quit_command])
 
     def _update_count(self, *args) -> None:
         rows = self.gallery.rows

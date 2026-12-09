@@ -172,6 +172,20 @@ def test_actions_viewer_and_show_in_gallery(app, browser):
     assert seen == [["idle_003"]]
 
 
+def test_a_click_on_an_entry_selects_its_item(app, browser):
+    d = browser.drawer
+    d.setEntries(NAMES)
+    spin(app)
+    d.rows.setCurrent("punch_002")                  # what a click does
+    spin(app)
+    assert browser.gallery.current_item().name == "punch_002"
+    assert browser.details.item().name == "punch_002"
+    d.setEntries(NAMES + ["gone_999"])              # an entry not in the library: nothing to show
+    d.rows.setCurrent("gone_999")
+    spin(app)
+    assert browser.gallery.current_item().name == "punch_002"
+
+
 # ---------------------------------------------------------------- the gallery side
 def test_add_to_drawer_command(app, browser):
     cmd = browser._add_to_drawer

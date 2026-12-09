@@ -171,6 +171,12 @@ def test_app_uses_saved_settings_and_default_libraries(app, library):
     spin(app, lambda: len(w.gallery.rows.rows()) == 3)
     assert w.gallery.command_template == "echo {name}"
     assert w.gallery.viewer.template == "rv {previews}"
+    menus = [a.text().replace("&", "") for a in w.menuBar().actions()]
+    assert "File" not in menus                       # Quit is the Gallery menu's last item
+    gallery_menu = next(a.menu() for a in w.menuBar().actions() if a.text().replace("&", "") == "Gallery")
+    gallery_menu.aboutToShow.emit()
+    texts = [a.text().replace("&", "") for a in gallery_menu.actions()]
+    assert any(t.startswith("Quit") for t in texts), texts
     w.gallery._poll_timer.stop()
     w.deleteLater()
 
@@ -195,3 +201,21 @@ def test_cli_opens_the_oui_app_unless_classic(monkeypatch):
     assert cli.main(["--classic", "/lib/a.json"]) == 0
     assert ran[0] == ("oui", ["/lib/a.json"], {"recursive": False, "query": "rock"})
     assert ran[1] == ("classic", ["/lib/a.json"])
+
+
+def test_ctrl_q_quits_standalone_only(app):
+    from ilp_gallery.gui import GalleryWindow
+    w = GalleryWindow(title="Quit")
+    assert w.quit_command is not None and w.quit_command.shortcut == "Ctrl+Q"
+    titles = [a.text().replace("&", "") for a in w.menuBar().actions()]
+    assert titles[0] == "File"
+    w.show()
+    w.quit_command.trigger([])
+    assert not w.isVisible()
+    w.gallery._poll_timer.stop()
+    w.deleteLater()
+    for embedded, quit in ((True, None), (False, False)):
+        other = GalleryWindow(title="No quit", embedded=embedded, quit=quit)
+        assert other.quit_command is None
+        other.gallery._poll_timer.stop()
+        other.deleteLater()

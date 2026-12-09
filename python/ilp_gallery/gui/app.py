@@ -102,6 +102,7 @@ class GalleryApp(GalleryWindow):
             oui.Section([self.open_command]),
             oui.Section([self.browser.reload_command, g.rescan_command()]),
             oui.Section([self.settings_command]),
+            *([oui.Section([self.quit_command])] if self.quit_command is not None else []),
         ])
         self.apply_settings()
         sources = list(sources) or sources_setting()
@@ -112,6 +113,9 @@ class GalleryApp(GalleryWindow):
         bind_state(self.browser, "app", SettingsStore(PACKAGE))
         if query:
             g.set_query(query)
+
+    def _add_quit_menu(self) -> None:
+        pass                                       # Quit goes at the end of the Gallery menu
 
     def apply_settings(self) -> None:
         self.gallery.command_template = setting("export_command")
