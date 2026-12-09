@@ -208,3 +208,72 @@ def test_details_pane_alone(app, records):
     assert [w.text() for w in pane._fields.findChildren(oui.Label)] == ["Name", "walk_b"]
     pane.setItem(None)
     assert pane._empty.isVisibleTo(pane)
+
+
+def test_panes_can_start_folded(app):
+    from ilp_gallery.gui import GalleryBrowser
+    b = GalleryBrowser(drawer={"key": "name", "title": "Clips"}, folded=("tree", "details"),
+                       remember="test.folded")
+    b.resize(1000, 600)
+    b.show()
+    end = time.monotonic() + 3
+    while time.monotonic() < end and (b.split.sizes()[0] or b.side.sizes()[-1]):
+        app.processEvents()
+    assert b.split.sizes()[0] == 0                    # the tree
+    assert b.side.sizes()[-1] == 0                    # the details, under the drawer
+    assert b.side.sizes()[0] > 0 and b.split.sizes()[1] > 0
+    with pytest.raises(ValueError):
+        GalleryBrowser(folded=("log",))
+    restored = GalleryBrowser(folded=("tree",), remember="test.folded2")
+    restored.setUiState({"split": {"version": 1, "horizontal": {"categories": 150, "items": 500, "details": 200}}})
+    restored.resize(1000, 600)
+    restored.show()
+    for _ in range(20):
+        app.processEvents()
+    assert restored.split.sizes()[0] > 0              # restored sizes win
+    for w in (b, restored):
+        w.gallery._poll_timer.stop()
+        w.close()
+        w.deleteLater()
+    app.processEvents()
+
+
+def test_a_second_toolbar_row(app):
+    from ilp_gallery.gui import GalleryBrowser
+    b = GalleryBrowser()
+    state = {"on": False}
+    toggle = oui.Command("In-Place", needs_rows=False, checked=lambda rows: state["on"],
+                         run=lambda rows: state.update(on=not state["on"]))
+    label = b.addToolbarWidget(oui.Label("Current Clip"), row=1)
+    b.addToolbarCommand(toggle, row=1)
+    assert b._row1 is not None and b._row1.indexOf(label) == 0
+    button = b._row1.itemAt(1).widget()
+    assert isinstance(button, oui.Button) and button.isCheckable()
+    button.click()
+    for _ in range(5):
+        app.processEvents()
+    assert state["on"] and button.isChecked()
+    lay = b.layout()
+    assert lay.indexOf(b.split) == lay.indexOf(b._row1) + 1     # under the top bar, over the panes
+    b.gallery._poll_timer.stop()
+    b.deleteLater()
+
+
+def test_unique_titles_tell_lookalikes_apart(app):
+    from ilp_gallery.core import make_record
+    from ilp_gallery.gui import GalleryBrowser, detail_rows
+    b = GalleryBrowser(title=lambda it: it.metadata.get("action", it.name),
+                       list_extras=lambda it, shared: [it.metadata["actor"]] if shared else [],
+                       unique_titles=True, drawer={"key": "name"})
+    g = b.gallery
+    g.set_items([make_record(f"/c/{n}.fbx", id=n, action=a, actor=who, display={"Actor": who})
+                  for n, a, who in (("r1", "run", "bob"), ("r2", "run", "amy"), ("w1", "walk", "bob"))])
+    app.processEvents()
+    assert b.title_of(g.library.get("r1")) == "run · bob"
+    assert b.title_of(g.library.get("w1")) == "walk"
+    assert b._subtitle(g.library.get("r1")) == g.library.get("r1").type_label   # the extras are in the title
+    b.drawer.addItems([g.library.get("r2")])
+    assert b.drawer._label(g.library.get("r2")) == "run · amy"
+    assert detail_rows(g.library.get("r1"))[0] == ("Actor", "bob")     # display given as a dict
+    g._poll_timer.stop()
+    b.deleteLater()

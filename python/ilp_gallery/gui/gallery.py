@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import weakref
 from typing import Callable, Iterable
 
 import oui
@@ -81,10 +82,30 @@ class Gallery(QtCore.QObject):
         self,
         library: GalleryLibrary | None = None,
         *,
+        shared: str | None = None,
         search_fields: Iterable[str] | None = None,
         parent: QtCore.QObject | None = None,
     ) -> None:
+        """
+        Args:
+            library: The items' library; a new one by default.
+            shared: Share one library with every gallery of this name in the session:
+                a source is loaded once, by the first gallery to add it, and a reload,
+                poll or removal in one gallery shows in all (several host panels on one
+                ShotGrid query, say). Drawers, selections and searches stay each
+                gallery's own.
+            search_fields: The item fields the search box looks in.
+            parent: The QObject parent.
+        """
         super().__init__(parent)
+        self._shared: _Shared | None = None
+        if shared:
+            if library is not None:
+                raise ValueError("give a gallery a library or a shared name, not both")
+            self._shared = _Shared.named(shared)
+            library = self._shared.library
+            self._shared.changed.connect(self._shared_changed)
+            self._shared.join(self)
         # oui searches with search_rule: no index to build while loading (lazy for library.search)
         self.library = library if library is not None else GalleryLibrary(lazy_index=True)
         rule = make_search_rule() if search_fields is None else make_search_rule(search_fields)
@@ -158,7 +179,9 @@ class Gallery(QtCore.QObject):
         added is kept and returned instead."""
         existing = self.library.source(source.name)
         if existing is not None:
-            return existing
+            if self._shared is not None and existing.name in self._shared.loaded:
+                self._sync_from_library()          # another gallery loaded it: show it now
+            return existing                        # (or it's loading there: shown when done)
         self.library.register_source(source)
         self._request([source])
         return source
@@ -173,6 +196,9 @@ class Gallery(QtCore.QObject):
         gone = [it.id for it in self.library if it.source == name]
         n = self.library.remove_source(name)
         self._rows_remove(gone)
+        if self._shared is not None:
+            self._shared.loaded.discard(name)
+            self._shared.changed.emit(self)
         return n
 
     def reload(self) -> oui.Job | None:
@@ -188,6 +214,7 @@ class Gallery(QtCore.QObject):
         self.library.clear()
         self.library.add_records(list(records), source=source)
         self.rows.setRows(list(self.library))
+        self._shared_done()
 
     def is_loading(self) -> bool:
         return self._load_job is not None and self._load_job.isRunning()
@@ -303,6 +330,9 @@ class Gallery(QtCore.QObject):
             self._load_job = None
             self._streaming = False
         took = time.monotonic() - getattr(self, "_load_started", time.monotonic())
+        if self._shared is not None:
+            self._shared.loaded.update(src.name for src, _count in outcome["loaded"])
+            self._shared_done()
         for src, count in outcome["loaded"]:
             self.logMessage.emit(f"{src.label}: {oui.plural(count, 'item')} loaded ({took:.1f} s)")
             self.sourceLoaded.emit(src, count)
@@ -335,6 +365,8 @@ class Gallery(QtCore.QObject):
             interval = getattr(src, "poll_interval", 0) or 0
             if interval <= 0 or src.name in self._polling or src.name in self._pending:
                 continue
+            if self._shared is not None and self._shared.poller() is not self:
+                continue                         # one gallery polls a shared library
             if now - self._last_poll.get(src.name, now) < interval:
                 continue
             self._last_poll[src.name] = now
@@ -366,10 +398,42 @@ class Gallery(QtCore.QObject):
         self.library.apply(src, items, removed=removed)
         self._rows_put(items)
         self._rows_remove(removed)
+        self._shared_done()
 
     def _poll_failed(self, src: DataSource, exc: BaseException) -> None:
         self._polling.discard(src.name)
         self.logMessage.emit(f"{src.label}: polling failed: {exc}")
+
+    # ------------------------------------------------------------ shared libraries
+    def _shared_done(self) -> None:
+        """This gallery changed the shared library: the others catch up."""
+        if self._shared is not None:
+            self._shared.changed.emit(self)
+
+    def _shared_changed(self, origin: "Gallery") -> None:
+        if origin is self:
+            return
+        try:
+            self._sync_from_library()
+        except RuntimeError:                     # this gallery's Qt side is gone
+            pass
+
+    def _sync_from_library(self) -> None:
+        """Make the rows the library's items: new ones added, changed ones (a new
+        object for the id) updated, gone ones removed. Selection and drawer stay."""
+        if self.is_loading():
+            return                               # this gallery's own load ends with them
+        items = {it.id: it for it in self.library}
+        shown = {it.id: it for it in self.rows.rows()}
+        gone = [k for k in shown if k not in items]
+        changed = [it for k, it in items.items() if k in shown and shown[k] is not it]
+        new = [it for k, it in items.items() if k not in shown]
+        if gone:
+            self.rows.remove(gone)
+        if changed:
+            self.rows.update(changed)
+        if new:
+            self.rows.add(new)
 
     # ------------------------------------------------------------ row deltas
     def _has_row(self, key: str) -> bool:
@@ -396,6 +460,7 @@ class Gallery(QtCore.QObject):
         """Show a change made to ``item`` in place (tags, metadata)."""
         self.library.update(item)
         self._rows_put([item])
+        self._shared_done()
 
     # ------------------------------------------------------------ items
     def selected_items(self) -> list[GalleryItem]:
@@ -848,3 +913,43 @@ class Gallery(QtCore.QObject):
         if exs:
             sections.append(oui.Section([self.exporter_command(e) for e in exs], title="Export"))
         return sections
+
+
+class _Shared(QtCore.QObject):
+    """One library shared by the galleries of a name (``Gallery(shared=...)``)."""
+
+    changed = QtCore.Signal(object)          # the gallery that changed it
+
+    _by_name: dict[str, "_Shared"] = {}
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+        self.library = GalleryLibrary(lazy_index=True)
+        self.loaded: set[str] = set()        # sources some gallery has loaded
+        self._members: list = []             # weak references, in joining order
+
+    @classmethod
+    def named(cls, name: str) -> "_Shared":
+        shared = cls._by_name.get(name)
+        if shared is None:
+            shared = cls._by_name[name] = cls(name)
+        return shared
+
+    def join(self, gallery: "Gallery") -> None:
+        self._members.append(weakref.ref(gallery))
+
+    def poller(self) -> "Gallery | None":
+        """The gallery that polls the sources: the oldest one still alive."""
+        for ref in list(self._members):
+            gallery = ref()
+            if gallery is None:
+                self._members.remove(ref)
+                continue
+            try:
+                gallery.objectName()             # its C++ side still there
+            except RuntimeError:
+                self._members.remove(ref)
+                continue
+            return gallery
+        return None

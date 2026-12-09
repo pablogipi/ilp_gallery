@@ -153,3 +153,12 @@ def tile_width(grid: oui.Grid) -> int:
     """The tiles' picture width in px now."""
     view = view_of(grid)
     return view.itemDelegate().frame(oui.theme(view)).width()
+
+
+def toggle_look(button: QtWidgets.QPushButton) -> None:
+    """Show a checkable Button's checked state: oui draws it only for its own toggles
+    (the grouping button's), through this property. Public hook: a ``Button`` that
+    draws ``checked`` for a toggle Command."""
+    button.setProperty("ouiGroupToggle", True)
+    button.style().unpolish(button)
+    button.style().polish(button)

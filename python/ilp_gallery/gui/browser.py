@@ -18,7 +18,7 @@ gallery's ``Rows``; the menu, double-click and the Export button are the gallery
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, Iterable
 
 import oui
 from oui.filters import Columns
@@ -32,6 +32,7 @@ from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
 from .navigation import CategoryTree
 from .wheel import TileSizeWheel
+from . import _oui_private as P
 
 SEARCH_PLACEHOLDER = "Search name, tags, category"
 
@@ -62,8 +63,14 @@ class GalleryBrowser(QtWidgets.QWidget):
         details: Whether to show the details pane.
         list_extras: More of a list row's subtitle, after the type: a function
             ``(item, name_is_shared) -> [str, ...]``; ``name_is_shared`` says another
-            item has the same name, for galleries full of them
+            item shows the same name (its ``title``), for galleries full of them
             (``ilp_gallery.sources.megascans.list_extras``: the size, and the ID then).
+        unique_titles: Add ``list_extras`` to the titles (tiles, list, drawer) that
+            several items share, so each one can be told apart: two "run · fwd · 001"
+            clips become "run · fwd · 001 · bob" and "· amy".
+        folded: Panes that start folded to their edge: "tree", "details" (a compact
+            panel shows just the tiles and the drawer). A drag on the pane's edge
+            opens it; restored UI state wins.
         remember: Name under which the split keeps its sizes in this process.
     """
 
@@ -85,6 +92,8 @@ class GalleryBrowser(QtWidgets.QWidget):
         drawer: bool | dict = False,
         details: bool = True,
         list_extras: Callable[[GalleryItem, bool], list[str]] | None = None,
+        unique_titles: bool = False,
+        folded: Iterable[str] = (),
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -104,9 +113,10 @@ class GalleryBrowser(QtWidgets.QWidget):
             rows.setFilters(self.filter_state)
 
         media = media if media is not None else self.gallery.media_cache.media
-        self.title_of = title if callable(title) else (lambda item, f=title: str(item.value(f)))
+        self._base_title = title if callable(title) else (lambda item, f=title: str(item.value(f)))
         self._media = media
         self._list_extras = list_extras
+        self._unique_titles = bool(unique_titles and list_extras)
         self._name_counts: dict[str, int] | None = None     # for list_extras' name_is_shared
         self.grid = GalleryGrid(
             self.gallery,
@@ -205,6 +215,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         top.setAlignment(self._toolbar_extras, QtCore.Qt.AlignmentFlag.AlignTop)   # with the search row
         top.addWidget(self.wheel, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         self.top = top
+        self._row1: QtWidgets.QHBoxLayout | None = None     # addToolbarWidget(row=1)
         lay.addLayout(top)
         lay.addWidget(self.split, 1)
         lay.addWidget(self.log_pane)
@@ -217,6 +228,12 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.gallery.commandsChanged.connect(
             lambda: self.list.setShortcuts(self.gallery.shortcut_commands()))
         self.gallery.pinnedChanged.connect(self.grid.view().viewport().update)
+
+        unknown = set(folded) - {"tree", "details"}
+        if unknown:
+            raise ValueError(f"panes that fold are 'tree' and 'details', not {sorted(unknown)}")
+        self._folded = set(folded)
+        self._sizes_given = False                # setUiState gave pane sizes: no folding
 
         self._state_quiet = False
         self._state_signal = QtCore.QTimer(self, singleShot=True, interval=150)
@@ -281,9 +298,27 @@ class GalleryBrowser(QtWidgets.QWidget):
             self._state_changed()
 
     # --- toolbar ------------------------------------------------------------
-    def addToolbarWidget(self, widget: QtWidgets.QWidget) -> None:
-        """Put a tool's own widget in the top bar, before the tile-size wheel."""
-        self._toolbar_extras.addWidget(widget)
+    def addToolbarWidget(self, widget: QtWidgets.QWidget, row: int = 0) -> QtWidgets.QWidget:
+        """Put a tool's own widget in the top bar, before the tile-size wheel; ``row=1``
+        puts it in a second row under it (a host node's own controls, say). Returns it."""
+        if row:
+            self._row1_insert(widget)
+        else:
+            self._toolbar_extras.addWidget(widget)
+        return widget
+
+    def _second_row(self) -> QtWidgets.QHBoxLayout:
+        if self._row1 is None:
+            self._row1 = QtWidgets.QHBoxLayout()
+            oui.space(self, self._row1, margins=0, spacing="sm")
+            self._row1.addStretch(1)
+            lay = self.layout()
+            lay.insertLayout(lay.indexOf(self.split), self._row1)
+        return self._row1
+
+    def _row1_insert(self, widget: QtWidgets.QWidget) -> None:
+        row = self._second_row()
+        row.insertWidget(row.count() - 1, widget)          # before the stretch
 
     def addToolbarLabel(self, text: str = "", variant: str = "secondary") -> oui.Label:
         """A label in the top bar (e.g. the host node's path); returns it to update."""
@@ -296,24 +331,48 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.addToolbarWidget(label)
         return label
 
-    def addToolbarCommand(self, command: oui.Command | oui.Section) -> None:
+    def addToolbarCommand(self, command: oui.Command | oui.Section, row: int = 0) -> None:
         """A tool's own Command at the toolbar's end, after Reload (an icon alone when it
-        has one)."""
+        has one); ``row=1``: a button in the second row (a ``checked=`` Command is a
+        toggle there)."""
+        if row:
+            commands = command.commands if isinstance(command, oui.Section) else [command]
+            for cmd in commands:
+                button = oui.Button(cmd, variant="ghost", size="sm")
+                if cmd.checked is not None:
+                    P.toggle_look(button)               # on: raised, like oui's own toggles
+                self._row1_insert(button)
+            return
         self.toolbar.setCommands([*self.toolbar.commands(), command])
 
     # --- names ---------------------------------------------------------------
+    def title_of(self, item: GalleryItem) -> str:
+        """What ``item`` is called on its tile, its list row and in the drawer: the
+        ``title``, with ``list_extras`` after it when ``unique_titles`` and another
+        item shows the same title."""
+        base = self._base_title(item)
+        if not self._unique_titles:
+            return base
+        extras = self._extras(item, base)
+        return " · ".join([base, *extras]) if extras else base
+
+    def _extras(self, item: GalleryItem, base: str) -> list[str]:
+        if self._name_counts is None:
+            counts: dict[str, int] = {}
+            for it in self.gallery.library:
+                shown = self._base_title(it)
+                counts[shown] = counts.get(shown, 0) + 1
+            self._name_counts = counts
+        shared = self._name_counts.get(base, 0) > 1
+        return [str(x) for x in self._list_extras(item, shared) if x]
+
     def _title_column(self) -> oui.Column:
         return oui.Column("name", "Name", value=self.title_of, tooltip=lambda item: item.name)
 
     def _subtitle(self, item: GalleryItem) -> str:
-        if self._list_extras is None:
+        if self._list_extras is None or self._unique_titles:   # unique titles have them already
             return item.type_label
-        if self._name_counts is None:
-            counts: dict[str, int] = {}
-            for it in self.gallery.library:
-                counts[it.name] = counts.get(it.name, 0) + 1
-            self._name_counts = counts
-        extras = [str(x) for x in self._list_extras(item, self._name_counts.get(item.name, 0) > 1) if x]
+        extras = self._extras(item, self._base_title(item))
         return " · ".join([item.type_label, *extras]) if item.type_label else " · ".join(extras)
 
     def _names_changed(self, *args) -> None:
@@ -358,6 +417,24 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.wheel.blockSignals(False)
             self.wheel.update()
 
+    # --- folded panes ----------------------------------------------------
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        if self._folded:
+            folded, self._folded = self._folded, set()
+            QtCore.QTimer.singleShot(0, lambda: self._fold(folded))   # once the split has sizes
+
+    def _fold(self, names: set[str]) -> None:
+        if self._sizes_given:
+            return
+        if "tree" in names and self.tree is not None:
+            _fold_pane(self.split, self.tree, self.views)
+        if "details" in names and self.details.parent() is not None and not self.details.isHidden():
+            if self.drawer is not None:
+                _fold_pane(self.side, self.details, self.drawer)
+            else:
+                _fold_pane(self.split, self.details, self.views)
+
     # --- UI state --------------------------------------------------------
     def uiState(self, include_drawer: bool = False) -> dict:
         """What the user set up, as plain JSON-able data: the search, the filters (the
@@ -396,6 +473,8 @@ class GalleryBrowser(QtWidgets.QWidget):
         try:
             if isinstance(state.get("split"), dict):
                 self.split.setState(state["split"])
+                if any(isinstance(v, dict) and v for v in state["split"].values()):
+                    self._sizes_given = True         # sizes someone set: no folding over them
             if self.drawer is not None and isinstance(state.get("side"), dict):
                 self.side.setState(state["side"])
             if state.get("view") in ("grid", "list"):
@@ -542,3 +621,14 @@ def show_gallery(
     )
     window.show()
     return window
+
+
+def _fold_pane(split: oui.Split, pane: QtWidgets.QWidget, to: QtWidgets.QWidget) -> None:
+    """Fold ``pane`` of ``split`` to its edge, its room going to ``to``."""
+    sizes = split.sizes()
+    i, j = split.indexOf(pane), split.indexOf(to)
+    if i < 0 or j < 0 or not sizes[i]:
+        return
+    sizes[j] += sizes[i]
+    sizes[i] = 0
+    split.setSizes(sizes)

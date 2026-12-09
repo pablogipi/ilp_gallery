@@ -65,6 +65,8 @@ def detail_rows(item: GalleryItem) -> Rows:
     rows or plain metadata, then its texture ``maps`` and ``resolutions``."""
     display = item.display
     rows: Rows = []
+    if isinstance(display, dict):                  # {"Version": "v003", ...} works too
+        display = list(display.items())
     if display:
         rows = [(str(k), str(v)) for k, v in display]
     else:

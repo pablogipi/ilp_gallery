@@ -393,3 +393,52 @@ def test_first_load_streams_batches_and_reload_keeps_rows(app, tmp_path):
     assert all(n == 500 for n in sizes) and len(g.rows.rows()) == 500
     g._poll_timer.stop()
     g.deleteLater()
+
+
+def test_shared_galleries_load_a_source_once(app, tmp_path):
+    import json as _json
+    from ilp_gallery.core.source import DataSource
+    from ilp_gallery.gui import Gallery
+
+    class Counting(DataSource):
+        calls = 0
+        records = [{"path": "/c/a.fbx", "id": "a"}, {"path": "/c/b.fbx", "id": "b"}]
+
+        def load(self):
+            Counting.calls += 1
+            return list(self.records)
+
+    def wait(*galleries, n):
+        end = time.monotonic() + 10
+        while any(len(g.rows.rows()) != n or g.is_loading() for g in galleries):
+            app.processEvents()
+            assert time.monotonic() < end
+
+    one = Gallery(shared="test_clips")
+    one.add_source(Counting(name="clips"))
+    two = Gallery(shared="test_clips")              # added while the first one loads
+    two.add_source(Counting(name="clips"))
+    wait(one, two, n=2)
+    three = Gallery(shared="test_clips")            # added once it's loaded: shown at once
+    three.add_source(Counting(name="clips"))
+    assert len(three.rows.rows()) == 2
+    assert Counting.calls == 1
+    assert one.library is two.library is three.library
+
+    Counting.records = Counting.records + [{"path": "/c/c.fbx", "id": "c"}]
+    two.reload()                                    # a reload in one shows in all
+    wait(one, two, three, n=3)
+    assert Counting.calls == 2
+    assert one.rows.row("c") is two.rows.row("c")
+    assert three._shared.poller() is one
+    one.deleteLater()
+    app.processEvents()
+    app.processEvents()
+    assert three._shared.poller() in (two, one)
+    own = Gallery()                                 # not shared: a library of its own
+    assert own.library is not one.library
+    for g in (one, two, three, own):
+        try:
+            g._poll_timer.stop()
+        except RuntimeError:
+            pass
