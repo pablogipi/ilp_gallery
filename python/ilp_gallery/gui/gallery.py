@@ -90,6 +90,8 @@ class Gallery(QtCore.QObject):
         rule = make_search_rule() if search_fields is None else make_search_rule(search_fields)
         self.search_rule = rule
         self.rows = oui.Rows(key="id", search_rule=rule, parent=self)
+        self.rows.searchChanged.connect(self._note_shown)
+        self.rows.filtersChanged.connect(self._note_shown)
         self._pinned: dict[str, tuple[Callable[[GalleryItem], bool], str | None, int]] = {}
         self._pinned_ids: dict[str, set[str]] = {}       # the groups given as ids
         self._nav_column = None
@@ -110,6 +112,7 @@ class Gallery(QtCore.QObject):
         self._host: str | None = None
         self._media_cache = None
         self._streaming = False             # the load running streams its rows
+        self._shown_now: tuple[str, str | None] = ("", None)   # search, tree node: for the worker
         self.show_paths = True              # False: no Copy path (users who never need files)
         self.command_template = ""
         self.command_shell = True
@@ -267,6 +270,30 @@ class Gallery(QtCore.QObject):
             return None
         return list(self.library)
 
+    def _note_shown(self, *args) -> None:
+        """Keep what the search and the tree show, for a streaming worker to hand
+        those items over first (it can't ask the Qt objects itself)."""
+        self._shown_now = (self.query(), self.navigation())
+
+    def _wanted_first(self) -> Callable[[GalleryItem], bool] | None:
+        """A test for the items the search and the tree node show now; None when
+        they show everything. Type, Tags and the other Filters are oui's to match."""
+        text, node = self._shown_now
+        if not text and not node:
+            return None
+        from .navigation import node_keys
+        rule = self.search_rule
+
+        def wanted(item: GalleryItem) -> bool:
+            try:
+                if text and not rule(item, text):
+                    return False
+                return not node or node in node_keys(item) or node in self.pinned_keys(item)
+            except Exception:
+                return True
+
+        return wanted
+
     #: items per streamed batch: a small first one, so the first tiles show at once
     STREAM_FIRST, STREAM_BATCH = 200, 2000
     STREAM_PAUSE = 0.01                 # seconds the worker steps aside after a batch
@@ -275,18 +302,32 @@ class Gallery(QtCore.QObject):
         """Read ``src`` and put its items in the library and the rows a batch at a time;
         returns them all (the caller drops the source's items that are gone)."""
         items: list[GalleryItem] = []
+        held: list[GalleryItem] = []             # not shown now: handed over after the rest
         chunk: list = []
         size = self.STREAM_FIRST
+        sent = 0
+
+        def send(batch: list[GalleryItem]) -> None:
+            nonlocal sent
+            emit(batch)
+            # let the GUI thread take the batch and paint it: Python runs one thread at
+            # a time, and drawing tiles calls into Python many times
+            time.sleep(self.STREAM_PAUSE * (5 if not sent else 1))
+            sent += len(batch)
 
         def hand_over() -> None:
             task.check()
             batch = self.library.prepare(src, chunk)
             self.library.apply(src, batch)
-            emit(batch)
-            # let the GUI thread take the batch and paint it: Python runs one thread at
-            # a time, and drawing tiles calls into Python many times
-            time.sleep(self.STREAM_PAUSE * (5 if not items else 1))
             items.extend(batch)
+            wanted = self._wanted_first()        # what the search and tree show, as now
+            if wanted is None:
+                send(batch)
+                return
+            first = [it for it in batch if wanted(it)]
+            held.extend(it for it in batch if not wanted(it))
+            if first:
+                send(first)
 
         for rec in src.iter_load():              # library files are parsed record by record
             chunk.append(rec)
@@ -295,6 +336,9 @@ class Gallery(QtCore.QObject):
                 chunk, size = [], self.STREAM_BATCH
         if chunk:
             hand_over()
+        for start in range(0, len(held), self.STREAM_BATCH):   # then everything else
+            task.check()
+            send(held[start:start + self.STREAM_BATCH])
         return items
 
     def _loaded(self, job: oui.Job, outcome: dict[str, list]) -> None:
