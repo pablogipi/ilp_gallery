@@ -37,7 +37,7 @@ ilp_gallery search clips.json "tag:walk -loop"        # headless search, prints 
 ilp_gallery thumbs clips.json --threads 8             # pre-generate thumbnails (e.g. on the farm)
 ```
 
-Requirements: Python 3.10+, PySide6 6.5+, oui 1.4+ (for `ilp_gallery.gui`), and `ffmpeg`/`ffprobe` on `PATH` for movies (or set `ILP_GALLERY_FFMPEG` / `ILP_GALLERY_FFPROBE`).
+Requirements: Python 3.11+, PySide6 6.5+, oui 1.4+ (for `ilp_gallery.gui`), and `ffmpeg`/`ffprobe` on `PATH` for movies (or set `ILP_GALLERY_FFMPEG` / `ILP_GALLERY_FFPROBE`).
 
 ## JSON records
 
