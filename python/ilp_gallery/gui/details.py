@@ -14,6 +14,7 @@ from typing import Any, Callable
 import oui
 from PySide6 import QtCore, QtWidgets
 
+from ..core.categories import display_name, item_paths
 from ..core.item import GalleryItem
 
 #: metadata keys that are plumbing, not information
@@ -50,6 +51,11 @@ def detail_rows(item: GalleryItem) -> Rows:
         if text is not None:
             rows.append((key.replace("_", " ").capitalize(), text))
     return rows
+
+
+def category_places(item: GalleryItem) -> list[str]:
+    """Where ``item`` sits in the category tree, one line per path: "Surfaces › Rock › Cliff"."""
+    return [" › ".join(display_name(seg, d) for d, seg in enumerate(path)) for path in item_paths(item)]
 
 
 def poster_path(item: GalleryItem | None) -> str | None:
@@ -112,10 +118,14 @@ class DetailsPane(QtWidgets.QWidget):
         oui.space(body, head, margins=0, spacing="xs")
         self.name = oui.Label("", variant="title", elide=True)   # full name in its tooltip
         self.kind = oui.Label("", variant="secondary")
+        self.kind_row = QtWidgets.QHBoxLayout()                  # the type, then addHeaderWidget()s
+        oui.space(body, self.kind_row, margins=0, spacing="xs")
+        self.kind_row.addWidget(self.kind, 1)
         self.place = oui.Label("", variant="secondary")
         self.place.setWordWrap(True)
-        for w in (self.name, self.kind, self.place):
-            head.addWidget(w)
+        head.addWidget(self.name)
+        head.addLayout(self.kind_row)
+        head.addWidget(self.place)
         lay.addLayout(head)
 
         self._fields = QtWidgets.QWidget()
@@ -137,6 +147,11 @@ class DetailsPane(QtWidgets.QWidget):
         outer.addWidget(self._scroll)
         self.setItem(None)
 
+    def addHeaderWidget(self, widget: QtWidgets.QWidget) -> None:
+        """Put ``widget`` on the line under the item's name, at its end (e.g. the
+        Favourite toggle)."""
+        self.kind_row.addWidget(widget, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+
     def item(self) -> GalleryItem | None:
         return self._item
 
@@ -152,8 +167,7 @@ class DetailsPane(QtWidgets.QWidget):
         self.name.setText(item.name)
         self.name.setToolTip(item.name)
         self.kind.setText(item.type_label)
-        paths = [" › ".join(p) for p in item.category_paths if p]
-        place = "\n".join(paths) if paths else item.category
+        place = "\n".join(category_places(item))
         self.place.setText(place)
         self.place.setVisible(bool(place))
         self._fill_fields(self._rows_for(item))

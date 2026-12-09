@@ -63,6 +63,8 @@ class Gallery(QtCore.QObject):
         sourceFailed: A source's load failed: the source and the error text.
         exportFinished: An export ended: the exporter, items done, items failed.
         commandsChanged: An exporter or an action was added or removed.
+        pinnedChanged: A pinned group (Favourites, the drawer's) was added, removed
+            or its members changed.
     """
 
     logMessage = QtCore.Signal(str)
@@ -70,6 +72,7 @@ class Gallery(QtCore.QObject):
     sourceFailed = QtCore.Signal(object, str)
     exportFinished = QtCore.Signal(object, int, int)
     commandsChanged = QtCore.Signal()
+    pinnedChanged = QtCore.Signal()
 
     POLL_TICK_MS = 1000
 
@@ -83,7 +86,13 @@ class Gallery(QtCore.QObject):
         super().__init__(parent)
         self.library = library if library is not None else GalleryLibrary()
         rule = make_search_rule() if search_fields is None else make_search_rule(search_fields)
+        self.search_rule = rule
         self.rows = oui.Rows(key="id", search_rule=rule, parent=self)
+        self._pinned: dict[str, tuple[Callable[[GalleryItem], bool], str | None, int]] = {}
+        self._pinned_ids: dict[str, set[str]] = {}       # the groups given as ids
+        self._nav_column = None
+        self._favourites = None
+        self._favourite_command: oui.Command | None = None
         self._pending: set[str] = set()          # source names waiting for a load
         self._pending_lock = threading.Lock()
         self._load_job: oui.Job | None = None
@@ -325,6 +334,141 @@ class Gallery(QtCore.QObject):
         search = self.rows.search()
         return search if isinstance(search, str) else ""
 
+    # ------------------------------------------------------------ pinned groups
+    def set_pinned(
+        self,
+        label: str,
+        members: Iterable[str] | Callable[[GalleryItem], bool],
+        *,
+        icon: str | None = None,
+        order: int = 0,
+    ) -> None:
+        """A group pinned at the top of the category tree, under All: Favourites, the
+        drawer's items. ``members`` is item ids or ``item -> bool``. Calling again with
+        the same label updates it; the tree and the filter follow."""
+        before = self._pinned_ids.pop(label, None) if label in self._pinned else None
+        was_pinned = label in self._pinned
+        if callable(members):
+            test, ids = members, None
+        else:
+            ids = set(members)
+            test = lambda item, ids=ids: item.id in ids  # noqa: E731
+            self._pinned_ids[label] = ids
+        self._pinned[label] = (test, icon, order)
+        if ids is not None and (before is not None or not was_pinned):
+            changed = ids ^ (before or set())         # only the rows whose membership moved
+            self.refresh_pinned(items=[it for it in self.rows.rows() if it.id in changed])
+        else:
+            self.refresh_pinned()
+        self.pinnedChanged.emit()
+
+    def remove_pinned(self, label: str) -> None:
+        if self._pinned.pop(label, None) is None:
+            return
+        ids = self._pinned_ids.pop(label, None)
+        if self.navigation() == label:
+            self.navigate(None)
+        self.refresh_pinned(items=None if ids is None else [it for it in self.rows.rows() if it.id in ids])
+        self.pinnedChanged.emit()
+
+    def pinned_groups(self) -> list[tuple[str, str | None]]:
+        """(label, icon) of each pinned group, in order."""
+        ordered = sorted(self._pinned.items(), key=lambda kv: kv[1][2])
+        return [(label, icon) for label, (_t, icon, _o) in ordered]
+
+    def pinned_keys(self, item: GalleryItem) -> list[str]:
+        """The pinned groups ``item`` is in."""
+        out = []
+        for label, (test, _icon, _order) in self._pinned.items():
+            try:
+                if test(item):
+                    out.append(label)
+            except Exception:
+                continue
+        return out
+
+    def refresh_pinned(self, label: str | None = None, items=None) -> None:
+        """Re-read the rows whose membership changed, so the filter and counts follow.
+        ``items``: just these (e.g. the favourites that changed); otherwise every row."""
+        rows = list(items) if items is not None else list(self.rows.rows())
+        present = [it for it in rows if self._has_row(it.id)]
+        if present:
+            self.rows.update([self.rows.row(it.id) for it in present])
+
+    # ------------------------------------------------------------ favourites
+    FAVOURITES = "Favourites"
+
+    def enable_favourites(self, key: str = "default", *, field: str = "id", store=None):
+        """Give this gallery favourites: a star on favourite tiles, a Favourites group in
+        the tree, and a Favourite toggle in the menu and the details pane. Each gallery
+        keeps its own list under ``key``; ``store`` is per user by default."""
+        from .favourites import Favourites
+        from .icons import STAR, STAR_FILLED
+
+        if self._favourites is not None:
+            return self._favourites
+        fav = Favourites(key, field=field, store=store, parent=self)
+        self._favourites = fav
+        fav.changed.connect(self._favourites_changed)
+        self.set_pinned(self.FAVOURITES, fav.is_favourite, icon=STAR, order=10)
+        self._favourite_command = oui.Command(
+            "Favourite",
+            icon=lambda items: STAR_FILLED if items and all(fav.is_favourite(it) for it in items) else STAR,
+            run=lambda items: fav.toggle(items),
+            checked=lambda items: bool(items) and all(fav.is_favourite(it) for it in items),
+            shortcut="Ctrl+D",
+        )
+        self.commandsChanged.emit()
+        return fav
+
+    @property
+    def favourites(self):
+        """The gallery's ``Favourites``, or None until ``enable_favourites``."""
+        return self._favourites
+
+    def favourite_command(self) -> oui.Command | None:
+        """Star / unstar the selected items (checked when they're all starred)."""
+        return self._favourite_command
+
+    def is_favourite(self, item: GalleryItem) -> bool:
+        return self._favourites is not None and self._favourites.is_favourite(item)
+
+    def _favourites_changed(self, changed: list) -> None:
+        ids = {self._favourites.id_of(it) for it in changed}
+        mine = [it for it in self.rows.rows() if self._favourites.id_of(it) in ids]
+        self.refresh_pinned(self.FAVOURITES, items=mine)
+        self.pinnedChanged.emit()
+
+    # ------------------------------------------------------------ category tree
+    @property
+    def nav_column(self):
+        """The hidden filter column the category tree sets (see ``navigation``)."""
+        if self._nav_column is None:
+            from .navigation import nav_column
+
+            self._nav_column = nav_column(self)
+        return self._nav_column
+
+    def navigate(self, key: str | None) -> None:
+        """Show only a tree node's items (its key, e.g. "Surfaces › Rock"); None for all."""
+        from oui.filters import MultiFilter
+
+        state = self.rows.filters()
+        if state is None or self.nav_column not in state.columns().all():
+            return
+        if key:
+            state.setFilter(self.nav_column, MultiFilter(operator="any", values=(key,)))
+        elif state.filter(self.nav_column) is not None:
+            state.removeFilter(self.nav_column)
+
+    def navigation(self) -> str | None:
+        """The tree node shown, or None for all."""
+        state = self.rows.filters()
+        if state is None or self.nav_column not in state.columns().all():
+            return None
+        values = state.values(self.nav_column)
+        return values[0] if values else None
+
     # ------------------------------------------------------------ exporters
     def register_exporter(
         self,
@@ -497,13 +641,20 @@ class Gallery(QtCore.QObject):
 
     def shortcut_commands(self) -> list[oui.Command]:
         """Every Command with a key, for a view's ``shortcuts=``."""
-        return list(self._keyed)
+        keyed = list(self._keyed)
+        if self._favourite_command is not None:
+            keyed.append(self._favourite_command)
+        return keyed
 
     def menu(self, target: oui.Target | None = None) -> list[oui.Command | oui.Section]:
-        """The row menu, for a view's ``menu=``: the actions, then the exporters."""
+        """The row menu, for a view's ``menu=``: the actions and Favourite, then the
+        exporters."""
         sections: list[oui.Command | oui.Section] = []
-        if self._actions:
-            sections.append(oui.Section(list(self._actions)))
+        first = list(self._actions)
+        if self._favourite_command is not None:
+            first.append(self._favourite_command)
+        if first:
+            sections.append(oui.Section(first))
         exs = self.exporters()
         if exs:
             sections.append(oui.Section([self.exporter_command(e) for e in exs], title="Export"))

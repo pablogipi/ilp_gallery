@@ -26,9 +26,10 @@ from PySide6 import QtCore, QtWidgets
 
 from ..core.item import GalleryItem
 from .details import DetailsPane
-from .filters import gallery_filters
+from .filters import SOURCE, TAGS, TYPE, gallery_filters
 from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
+from .navigation import CategoryTree
 from .wheel import TileSizeWheel
 
 SEARCH_PLACEHOLDER = "Search name, tags, category"
@@ -41,11 +42,15 @@ class GalleryBrowser(QtWidgets.QWidget):
     Args:
         gallery: The Gallery shown; a new, empty one if None.
         filters: The Filters popup's columns: ``gallery_filters()`` by default, None
-            for no Filters.
+            for no Filters button (the tree still filters).
         media: An item's ``oui.Media`` for its tile and its preview; the gallery's
             ``MediaCache`` by default.
-        badges: An item's badge icon names (``GalleryGrid``).
+        badges: An item's badge icon names (``GalleryGrid``), after the star.
         tile_width: The tiles' starting width; None for the theme's.
+        tree: Whether to show the category tree (then Filters has no Category of
+            its own: the tree is the category filter).
+        favourites: The gallery's favourites list key (``Gallery.enable_favourites``);
+            True for "default", None or False for none.
         details: Whether to show the details pane.
         remember: Name under which the split keeps its sizes in this process.
     """
@@ -58,6 +63,8 @@ class GalleryBrowser(QtWidgets.QWidget):
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
         badges: Badges | None = None,
         tile_width: int | None = None,
+        tree: bool = True,
+        favourites: str | bool | None = True,
         details: bool = True,
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
@@ -66,8 +73,13 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.gallery = gallery if gallery is not None else Gallery(parent=self)
         rows = self.gallery.rows
 
+        if favourites:
+            self.gallery.enable_favourites("default" if favourites is True else str(favourites))
+        show_filters = bool(filters)                  # the Filters button: not for filters=None
         if filters is True:
-            filters = gallery_filters()
+            filters = gallery_filters(standard=(TYPE, SOURCE, TAGS)) if tree else gallery_filters()
+        if tree:
+            filters = Columns((*(filters.all() if filters else ()), self.gallery.nav_column))
         self.filter_state = oui.FilterState(filters, parent=self) if filters else None
         if self.filter_state is not None:
             rows.setFilters(self.filter_state)
@@ -76,7 +88,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.grid = GalleryGrid(
             self.gallery,
             media=media,
-            badges=badges,
+            badges=self._badges_with_star(badges),
             tile_width=tile_width,
             empty=oui.Empty("No items", icon="UI_grid", text="Nothing loaded yet."),
         )
@@ -88,7 +100,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.toolbar = oui.ViewToolbar(
             self.grid,
             search_placeholder=SEARCH_PLACEHOLDER,
-            filters=self.filter_state is not None,
+            filters=show_filters,
             commands=[self.reload_command],
         )
         self.wheel = TileSizeWheel(TILE_MIN, TILE_MAX, self.grid.tileWidth())
@@ -98,7 +110,15 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.grid.tileWidthChanged.connect(self._tile_width_changed)
 
         self.details = DetailsPane(media=media)
+        fav = self.gallery.favourite_command()
+        self.favourite_button = None
+        if fav is not None:
+            self.favourite_button = oui.Button(fav, variant="ghost", size="sm", rows=rows)
+            self.details.addHeaderWidget(self.favourite_button)
+        self.tree = CategoryTree(self.gallery) if tree else None
         self.split = oui.Split(remember=remember)
+        if self.tree is not None:
+            self.split.add(self.tree, name="categories", collapsible=True)
         self.split.add(self.grid, name="items", stretch=1)
         if details:
             self.split.add(self.details, name="details", collapsible=True)
@@ -122,6 +142,16 @@ class GalleryBrowser(QtWidgets.QWidget):
         rows.currentChanged.connect(self._show_current)
         self.gallery.logMessage.connect(self.log.append)
         self.gallery.media_cache.changed.connect(self._show_current)
+        self.gallery.pinnedChanged.connect(self.grid.view().viewport().update)
+
+    def _badges_with_star(self, badges: Badges | None) -> Badges:
+        from .icons import STAR_FILLED
+
+        def all_badges(item: GalleryItem) -> list[str]:
+            out = [STAR_FILLED] if self.gallery.is_favourite(item) else []
+            return out + (list(badges(item)) if badges else [])
+
+        return all_badges
 
     def _show_current(self, *args) -> None:
         self.details.setItem(self.gallery.current_item())

@@ -113,7 +113,7 @@ def test_toolbar_search_and_count(app, window):
 
 def test_filters_category_and_tags(app, window):
     state = window.browser.filter_state
-    state.setFilter(CATEGORY, OptionFilter(operator="any", values=("locomotion",)))
+    window.browser.tree.pick("Locomotion")          # with the tree, it is the category filter
     spin(app)
     assert [it.id for it in window.gallery.visible_items()] == ["a", "b"]
     state.setFilter(TAGS, MultiFilter(operator="none", values=("mocap",)))
@@ -125,11 +125,19 @@ def test_filters_category_and_tags(app, window):
 def test_filters_can_be_left_out_or_extended(app, records):
     from oui.filters import ColumnBuilder
 
-    plain = GalleryBrowser(filters=None)
+    plain = GalleryBrowser(filters=None, tree=False)
     assert plain.filter_state is None
+    treed = GalleryBrowser(filters=None)             # the tree still filters, no Filters button
+    assert [c.id for c in treed.filter_state.columns().all()] == ["category_tree"]
+    assert not [b for b in treed.toolbar.findChildren(QtWidgets.QAbstractButton) if "Filter" in (b.text() or "")]
+    with_category = GalleryBrowser(tree=False)
+    with_category.gallery.set_items(records)
+    with_category.filter_state.setFilter(CATEGORY, OptionFilter(operator="any", values=("combat",)))
+    spin(app)
+    assert [it.id for it in with_category.gallery.visible_items()] == ["c"]
     studio = ColumnBuilder(GalleryItem).option(
         "studio", accessor=lambda it: it.metadata.get("studio"), label="Studio").build()
-    extra = GalleryBrowser(filters=gallery_filters(extra=[studio]))
+    extra = GalleryBrowser(filters=gallery_filters(extra=[studio]), tree=False)
     extra.gallery.set_items(records)
     extra.filter_state.setFilter(studio, OptionFilter(operator="any", values=("north",)))
     spin(app)
