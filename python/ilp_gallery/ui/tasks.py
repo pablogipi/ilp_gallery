@@ -12,79 +12,16 @@ Placeholders: {id} {name} {path} {asset_dir} {json} {type} {type_label}
 
 from __future__ import annotations
 
-import os
-import shlex
-import signal
-import string
 import subprocess
 import threading
 from typing import Callable
 
 from PySide6.QtCore import QThread, Signal
 
+from ..core.exporters import (  # noqa: F401  (moved to core; kept importable from here)
+    BUILTIN_FIELDS, format_command, item_fields, kill_command, start_command, template_keys,
+)
 from ..core.item import GalleryItem
-
-
-class _Fields(dict):
-    def __missing__(self, key):
-        return "{" + key + "}"  # unknown placeholders are left as-is
-
-
-BUILTIN_FIELDS = ("id", "name", "path", "type", "asset_dir", "json", "type_label", "thumbnail", "preview")
-
-
-def item_fields(item: GalleryItem) -> dict[str, str]:
-    """Values for command placeholders: the built-in fields, plus every metadata key
-    with a plain value (``{movie}``, ``{sg_id}``...). Built-in names take priority."""
-    m = item.metadata
-    fields = {
-        "id": item.id, "name": item.name, "path": item.path, "type": item.type,
-        "asset_dir": m.get("asset_dir") or os.path.dirname(item.path),
-        "json": m.get("json") or "", "type_label": m.get("type_label") or item.type,
-        "thumbnail": item.thumbnail or "",
-        "preview": (item.motion or (item.preview, ""))[0] or item.preview,
-    }
-    for key, value in m.items():
-        if key not in fields and isinstance(value, (str, int, float)) and not isinstance(value, bool):
-            fields[key] = value
-    return fields
-
-
-def template_keys(template: str) -> set[str]:
-    """Placeholder names used in a command template ("rv {movie}" -> {"movie"})."""
-    try:
-        return {name for _, name, _, _ in string.Formatter().parse(template) if name}
-    except ValueError:                      # unbalanced braces: treat as no placeholders
-        return set()
-
-
-def format_command(template: str, item: GalleryItem) -> str:
-    """``template`` with the item's values filled in, each shell-quoted, so the result
-    is a valid shell command line."""
-    fields = _Fields({k: shlex.quote(str(v)) for k, v in item_fields(item).items()})
-    return template.format_map(fields)
-
-
-def start_command(cmd: str, shell: bool = True, **popen_kw) -> subprocess.Popen:
-    """Start a formatted command line in its own process group.
-
-    ``shell=True`` runs it through ``/bin/sh -c`` as one string: PATH lookups,
-    environment variables, ``&&`` and pipes work, and wrapper scripts without a
-    ``#!`` line run. Never a *list* with a shell: ``sh`` would run only the first word
-    and hand the rest to the shell itself, so the program starts with no arguments.
-    ``shell=False`` splits the line and runs the program directly."""
-    if shell:
-        return subprocess.Popen(cmd, shell=True, start_new_session=True, **popen_kw)
-    return subprocess.Popen(shlex.split(cmd), start_new_session=True, **popen_kw)
-
-
-def kill_command(proc: subprocess.Popen) -> None:
-    """Kill a command started with :func:`start_command`, and what it started (with a
-    shell, ``proc`` is the shell, not the program)."""
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, AttributeError):
-        proc.kill()
 
 
 class TaskThread(QThread):
