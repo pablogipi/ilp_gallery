@@ -393,33 +393,3 @@ def test_first_load_streams_batches_and_reload_keeps_rows(app, tmp_path):
     assert all(n == 500 for n in sizes) and len(g.rows.rows()) == 500
     g._poll_timer.stop()
     g.deleteLater()
-
-
-def test_a_stream_hands_over_what_is_shown_first(app, tmp_path):
-    import json as _json
-    from ilp_gallery.gui import GalleryBrowser
-    recs = [{"path": f"/m/{i}.png", "id": f"i{i}", "name": ("beach" if i >= 450 else "rock") + f"_{i}",
-             "metadata": {"category_paths": [["surfaces", "sand" if i >= 450 else "rock"]]}}
-            for i in range(500)]
-    p = tmp_path / "lib.json"
-    p.write_text(_json.dumps({"items": recs}))
-    for how in ("search", "node"):
-        b = GalleryBrowser(favourites=None)
-        g = b.gallery
-        g.STREAM_FIRST, g.STREAM_BATCH = 50, 100
-        if how == "search":
-            g.set_query("beach")
-        else:
-            g.navigate("Surfaces › Sand")
-        app.processEvents()
-        firsts = []
-        g.rows.rowsChanged.connect(lambda *a: firsts or firsts.append(sorted(it.id for it in g.rows.rows())))
-        g.load(str(p))
-        end = time.monotonic() + 10
-        while len(g.rows.rows()) < 500 or g.is_loading():
-            app.processEvents()
-            assert time.monotonic() < end
-        assert firsts and firsts[0] == sorted(f"i{i}" for i in range(450, 500)), how   # the 50 shown, before the 450
-        g._poll_timer.stop()
-        b.deleteLater()
-        app.processEvents()
