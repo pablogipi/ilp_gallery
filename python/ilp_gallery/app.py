@@ -1,6 +1,6 @@
 """Standalone app and CLI.
 
-    ilp_gallery library.json [more.json | folder ...]
+    ilp_gallery library.json [more.json | folder ...]  # the gallery, on oui (--classic: the older one)
     ilp_gallery scan /path/to/media -o library.json   # build JSON from a folder tree
     ilp_gallery megascans -o megascans.json           # build JSON from the Megascans downloads
     ilp_gallery search library.json "tag:walk -loop"   # headless search, prints paths
@@ -78,6 +78,15 @@ def _cmd_thumbs(args) -> int:
 
 
 def _cmd_gui(args) -> int:
+    if not args.classic:
+        from .gui.app import run
+
+        return run(args.sources, recursive=args.recursive, query=args.query or "")
+    return _cmd_gui_classic(args)
+
+
+def _cmd_gui_classic(args) -> int:
+    """The older gallery window (ilp_gallery.ui), until every tool has moved to oui."""
     from PySide6.QtWidgets import QApplication
     from .ui.browser import GalleryBrowser, setting
 
@@ -150,6 +159,7 @@ def parse_args( argv: list[str] | None = None ):
     p.add_argument("sources", nargs="*")
     p.add_argument("-q", "--query")
     p.add_argument("-r", "--recursive", action="store_true")
+    p.add_argument("--classic", action="store_true", help="the older window (ilp_gallery.ui), not oui's")
     p.set_defaults(fn=_cmd_gui)
 
     if not argv or argv[0] not in {"scan", "megascans", "search", "thumbs", "gui", "-h", "--help"}:
