@@ -228,3 +228,17 @@ def test_the_preview_drags_its_item_out(app, browser, monkeypatch):
                              QtCore.Qt.KeyboardModifier.NoModifier)
     QtWidgets.QApplication.sendEvent(prev, move)
     assert len(started) == 1 and started[0].hasUrls()
+
+
+def test_tiles_in_the_drawer_are_ringed(app, browser):
+    b = browser
+    g = b.gallery
+    i0, i1, i2 = (g.library.get(f"i{n}") for n in range(3))
+    assert b.grid.outline(i0) is None
+    b.drawer.addItems([i0, i1])
+    b.drawer.setEnabledKeys(["clip1"], False)
+    spin(app)
+    assert b.grid.outline(i0) == "severity.info"          # blue: in the drawer
+    assert b.grid.outline(i1) == "severity.warning"       # amber: in it, disabled
+    assert b.grid.outline(i2) is None
+    b.grid.grab()                                         # paints without error

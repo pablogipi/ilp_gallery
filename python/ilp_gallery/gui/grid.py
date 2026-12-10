@@ -6,6 +6,7 @@ that and adds:
 
 * **Tile size**: ``setTileWidth()``, driven by the ``TileSizeWheel`` or Ctrl + scroll
   over the grid; ``tileWidthChanged`` reports it.
+* **Outline**: a ring round a tile's picture in an oui colour, from ``outline(item)``
 * **Badges**: small icons over a tile's top-right corner, from ``badges(item)``
   (e.g. ``GALLERY_star_filled`` for a favourite).
 * **Drag**: dragging selected tiles out carries ``Gallery.drag_mime(items)``: file
@@ -99,6 +100,8 @@ class GalleryGrid(oui.Grid):
         gallery: The Gallery shown: its rows, menu, double-click, shortcuts, media
             and drag handlers.
         title: The field under each tile.
+        outline: An oui colour token to ring an item's picture with, or None
+            (``GalleryBrowser``: blue in the drawer, amber in it but disabled).
         badges: An item's badge icon names, drawn right to left from its tile's
             top-right corner.
         tile_width: The tiles' picture width to start with; None for the theme's.
@@ -119,6 +122,7 @@ class GalleryGrid(oui.Grid):
         *,
         title: str = "name",
         badges: Badges | None = None,
+        outline: Callable[[GalleryItem], str | None] | None = None,
         tile_width: int | None = None,
         tile_aspect: float | str | None = None,
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
@@ -127,6 +131,7 @@ class GalleryGrid(oui.Grid):
         P.check()
         self.gallery = gallery
         self._badges: Badges = badges or (lambda item: ())
+        self._outline = outline or (lambda item: None)
         kw.setdefault("menu", gallery.menu)
         kw.setdefault("activate", gallery.activate())
         kw.setdefault("shortcuts", gallery.shortcut_commands())
@@ -226,6 +231,18 @@ class GalleryGrid(oui.Grid):
         self._badges = badges or (lambda item: ())
         self._view_.viewport().update()
 
+    def setOutline(self, outline: Callable[[GalleryItem], str | None] | None) -> None:
+        """``outline(item)``: an oui colour token to ring the tile's picture with
+        ("severity.info"), or None; for a state seen at a glance (in the drawer)."""
+        self._outline = outline or (lambda item: None)
+        self._view_.viewport().update()
+
+    def outline(self, item: GalleryItem) -> str | None:
+        try:
+            return self._outline(item) or None
+        except Exception:
+            return None
+
     def badges(self, item: GalleryItem) -> list[str]:
         try:
             return [b for b in self._badges(item) if b]
@@ -249,13 +266,25 @@ class GalleryGrid(oui.Grid):
                 continue
             item = self.rowAt(index)
             names = self.badges(item) if item is not None else []
-            if not names:
+            ring = self.outline(item) if item is not None else None
+            if not names and not ring:
                 continue
             if painter is None:
                 painter = QtGui.QPainter(view.viewport())
                 painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
                 painter.setPen(QtCore.Qt.PenStyle.NoPen)
             frame = P.frame_in(view, tile, theme)
+            if ring:                                       # a ring round the picture
+                try:
+                    pen = QtGui.QPen(oui.color(ring, theme=theme), 2)
+                except Exception:
+                    pen = None
+                if pen is not None:
+                    painter.setPen(pen)
+                    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                    radius = theme.px("radius.control")
+                    painter.drawRoundedRect(QtCore.QRectF(frame).adjusted(1, 1, -1, -1), radius, radius)
+                    painter.setPen(QtCore.Qt.PenStyle.NoPen)
             x = frame.right() - pad - side
             for name in names:
                 box = QtCore.QRect(x - 2, frame.top() + pad - 2, side + 4, side + 4)

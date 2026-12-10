@@ -129,6 +129,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             title=self._title_column(),
             media=media,
             badges=self._badges_with_star(badges),
+            outline=self._drawer_outline,
             tile_width=tile_width,
             tile_aspect=tile_aspect,
             empty=oui.Empty("No items", icon="UI_grid", text="Nothing loaded yet."),
@@ -304,6 +305,16 @@ class GalleryBrowser(QtWidgets.QWidget):
             return out + (list(badges(item)) if badges else [])
 
         return all_badges
+
+    #: the ring round a tile in the drawer: enabled, disabled (green is kept for later)
+    IN_DRAWER, IN_DRAWER_OFF = "severity.info", "severity.warning"
+
+    def _drawer_outline(self, item: GalleryItem) -> str | None:
+        """Tiles in the drawer get a ring: blue when enabled, amber when not."""
+        drawer = getattr(self, "drawer", None)
+        if drawer is None or not drawer.contains(item):
+            return None
+        return self.IN_DRAWER if drawer.enabledFor(item) else self.IN_DRAWER_OFF
 
     def _drawer_current(self, item: GalleryItem | None) -> None:
         """A click on a drawer entry selects its item in the gallery (and its details)."""
