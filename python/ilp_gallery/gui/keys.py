@@ -6,11 +6,15 @@ or hidden pane is skipped. From the search box, Tab goes to the gallery.
 
 Enter:
 
-* gallery: adds the selected items to the drawer (no drawer: oui's own Enter, the
-  default action or View)
+* gallery: Enter or Space adds the selected items to the drawer, or takes them out
+  when they're all in it already: a toggle (no drawer: oui's own Enter, the default
+  action or View)
 * drawer: runs its button's command (Apply, Ingest…) on its enabled entries
 * preview: runs the default exporter on the item it shows
 * categories: goes to the gallery, showing the category picked
+
+Delete or Backspace in the drawer takes out the selected entries and keeps the focus
+there, on the entry that came after them.
 
 Arrows: a list that takes the focus with nothing current starts on its first row (a
 gallery of one item could not be reached by the arrows), and Right on a category with
@@ -39,6 +43,7 @@ def item_view(widget: QtWidgets.QWidget | None) -> QtWidgets.QAbstractItemView |
     return widget.findChild(QtWidgets.QAbstractItemView)
 
 
+_DELETE = (QtCore.Qt.Key.Key_Delete, QtCore.Qt.Key.Key_Backspace)
 _ARROWS = (QtCore.Qt.Key.Key_Up, QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Left, QtCore.Qt.Key.Key_Right)
 
 
@@ -145,6 +150,13 @@ class PaneKeys(QtCore.QObject):
         tab = key == QtCore.Qt.Key.Key_Tab and mods == QtCore.Qt.KeyboardModifier.NoModifier
         backtab = key == QtCore.Qt.Key.Key_Backtab
         enter = key in _ENTER and mods in _PLAIN
+        if name == "gallery" and key == QtCore.Qt.Key.Key_Space and mods in _PLAIN:
+            enter = True                         # Space toggles in the drawer as Enter does
+        if name == "drawer" and key in _DELETE and mods in _PLAIN and self.browser.drawer is not None:
+            if kind == QtCore.QEvent.Type.ShortcutOverride:
+                event.accept()                   # here, not the drawer's own Delete shortcut
+                return True
+            return self._remove_selected(watched)
         if not (tab or backtab or enter):
             return False
         action = self._action(name, tab, backtab, enter)
@@ -165,7 +177,7 @@ class PaneKeys(QtCore.QObject):
         if tab or backtab:
             return lambda: self.step(name, forward=tab)
         if name == "gallery" and b.drawer is not None:
-            return self._add_selected
+            return self._toggle_selected
         if name == "drawer":
             cmd = b.drawer._run_command
             if cmd is not None and cmd.state([]).enabled:
@@ -181,11 +193,50 @@ class PaneKeys(QtCore.QObject):
             return lambda: self.focus("gallery")
         return None
 
-    def _add_selected(self) -> None:
+    def _toggle_selected(self) -> None:
+        """Enter / Space in the gallery: the selection into the drawer, or out of it when
+        it's all in already."""
         b = self.browser
-        items = [it for it in b.gallery.selected_items() if not b.drawer.contains(it)]
-        if items:
-            b.drawer.addItems(items)
-            b.gallery.logMessage.emit(f"Added to the {b.drawer.title.lower()}: "
-                                      + ", ".join(b.title_of(it) for it in items[:5])
-                                      + ("…" if len(items) > 5 else ""))
+        selected = b.gallery.selected_items()
+        if not selected:
+            return
+        names = lambda items: (", ".join(b.title_of(it) for it in items[:5])  # noqa: E731
+                               + ("…" if len(items) > 5 else ""))
+        missing = [it for it in selected if not b.drawer.contains(it)]
+        where = b.drawer.title.lower()
+        if missing:
+            b.drawer.addItems(missing)
+            b.gallery.logMessage.emit(f"Added to the {where}: {names(missing)}")
+        else:
+            b.drawer.removeKeys(k for k in (b.drawer._key_of(it) for it in selected) if k)
+            b.gallery.logMessage.emit(f"Taken out of the {where}: {names(selected)}")
+
+    def _remove_selected(self, view: QtWidgets.QWidget) -> bool:
+        """Delete / Backspace in the drawer: out with the selected entries; the focus stays,
+        on the entry after them (or the last)."""
+        drawer = self.browser.drawer
+        keys = drawer.keys()
+        chosen = [r["key"] for r in drawer.rows.selected() if r["key"] in keys]
+        if not chosen:
+            return False
+        first = min(keys.index(k) for k in chosen)
+        drawer.removeKeys(chosen)
+        left = drawer.keys()
+        view = item_view(drawer.table)
+        if left and view is not None:
+            row = min(first, len(left) - 1)
+            QtCore.QTimer.singleShot(0, lambda: self._land(view, row))
+        else:
+            drawer.table.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
+        return True
+
+    def _land(self, view: QtWidgets.QAbstractItemView, row: int) -> None:
+        """Make ``row`` of ``view`` current and selected, and focus it."""
+        model = view.model()
+        if model is None or row >= model.rowCount():
+            return
+        index = model.index(row, 0)
+        view.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
+        view.setCurrentIndex(index)
+        view.selectionModel().select(index, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect
+                                     | QtCore.QItemSelectionModel.SelectionFlag.Rows)

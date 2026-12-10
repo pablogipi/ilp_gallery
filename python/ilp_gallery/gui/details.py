@@ -167,7 +167,9 @@ class DetailsPane(QtWidgets.QWidget):
 
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.preview = oui.MediaPreview(None, width="md")
-        self.preview.setToolTip("Double-click to view")
+        self.preview.setToolTip("Double-click to view; drag it out as from the gallery")
+        self._press_at: QtCore.QPoint | None = None
+        self._drag_data = None
         self.preview.installEventFilter(self)
         lay.addWidget(self.preview)
 
@@ -264,12 +266,45 @@ class DetailsPane(QtWidgets.QWidget):
     # Tab reaches the pane (Enter runs the default exporter on its item); the browser's
     # pane tab and ring show where the focus is.
 
+    def setDragData(self, fn) -> None:
+        """``fn(item) -> QMimeData``: the preview drags its item out with that (the
+        gallery's drag data, as a tile does); None: no drag."""
+        self._drag_data = fn
+
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        if (watched is self.preview and event.type() == QtCore.QEvent.Type.MouseButtonDblClick
-                and self._item is not None):
-            self.previewActivated.emit(self._item)
-            return True
+        if watched is self.preview and self._item is not None:
+            kind = event.type()
+            if kind == QtCore.QEvent.Type.MouseButtonDblClick:
+                self.previewActivated.emit(self._item)
+                return True
+            if kind == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.LeftButton:
+                self._press_at = event.position().toPoint()
+            elif kind == QtCore.QEvent.Type.MouseButtonRelease:
+                self._press_at = None
+            elif (kind == QtCore.QEvent.Type.MouseMove and self._press_at is not None
+                  and event.buttons() & QtCore.Qt.MouseButton.LeftButton
+                  and (event.position().toPoint() - self._press_at).manhattanLength()
+                  >= QtWidgets.QApplication.startDragDistance()):
+                self._press_at = None
+                self._drag_preview()
+                return True
         return super().eventFilter(watched, event)
+
+    def _drag_preview(self) -> None:
+        fn = getattr(self, "_drag_data", None)
+        if fn is None or self._item is None:
+            return
+        mime = fn(self._item)
+        if mime is None:
+            return
+        drag = QtGui.QDrag(self.preview)
+        drag.setMimeData(mime)
+        shot = self.preview.grab()
+        if not shot.isNull():
+            side = max(1, self.preview.width() // 3)      # a third of the preview, under the pointer
+            drag.setPixmap(shot.scaled(side, side, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                                       QtCore.Qt.TransformationMode.SmoothTransformation))
+        drag.exec(QtCore.Qt.DropAction.CopyAction)
 
     # --- more images -----------------------------------------------------------
     def imageGroups(self) -> list[str]:

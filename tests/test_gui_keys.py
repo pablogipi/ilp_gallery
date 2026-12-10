@@ -177,3 +177,54 @@ def test_an_arrow_selects_the_only_item(app, browser):
     press(view, QtCore.Qt.Key.Key_Down)
     spin(app)
     assert [it.id for it in b.gallery.selected_items()] == ["i1"]
+
+
+def test_space_and_enter_toggle_and_delete_keeps_the_drawer_focus(app, browser):
+    b = browser
+    g = b.gallery
+    g.select(["i0"])
+    view = item_view(b.grid)
+    view.setFocus()
+    spin(app)
+    press(view, QtCore.Qt.Key.Key_Space)
+    spin(app)
+    assert b.drawer.keys() == ["clip0"]
+    press(view, QtCore.Qt.Key.Key_Return)                 # all in already: out again
+    spin(app)
+    assert b.drawer.keys() == []
+    g.select(["i0", "i1", "i2"])
+    press(view, QtCore.Qt.Key.Key_Space)
+    spin(app)
+    assert b.drawer.keys() == ["clip0", "clip1", "clip2"]
+    dview = item_view(b.drawer.table)
+    dview.setFocus()
+    spin(app)
+    dview.setCurrentIndex(dview.model().index(1, 0))
+    dview.selectionModel().select(dview.model().index(1, 0),
+                                  QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect
+                                  | QtCore.QItemSelectionModel.SelectionFlag.Rows)
+    spin(app)
+    press(dview, QtCore.Qt.Key.Key_Delete)
+    spin(app, 20)
+    assert b.drawer.keys() == ["clip0", "clip2"]
+    assert focused(b) == "drawer"
+    assert [r["key"] for r in b.drawer.rows.selected()] == ["clip2"]   # the one after it
+    press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Backspace)
+    spin(app, 20)
+    assert b.drawer.keys() == ["clip0"] and focused(b) == "drawer"
+
+
+def test_the_preview_drags_its_item_out(app, browser, monkeypatch):
+    b = browser
+    item = b.gallery.library.get("i1")
+    b.details.setItem(item)
+    spin(app)
+    started = []
+    monkeypatch.setattr(QtGui.QDrag, "exec", lambda self, *a: started.append(self.mimeData()) or 0)
+    prev = b.details.preview
+    QtTest.QTest.mousePress(prev, QtCore.Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
+    move = QtGui.QMouseEvent(QtCore.QEvent.Type.MouseMove, QtCore.QPointF(60, 60), QtCore.QPointF(60, 60),
+                             QtCore.Qt.MouseButton.NoButton, QtCore.Qt.MouseButton.LeftButton,
+                             QtCore.Qt.KeyboardModifier.NoModifier)
+    QtWidgets.QApplication.sendEvent(prev, move)
+    assert len(started) == 1 and started[0].hasUrls()

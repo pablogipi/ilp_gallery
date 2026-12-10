@@ -171,6 +171,7 @@ class GalleryBrowser(QtWidgets.QWidget):
 
         self.details = DetailsPane(media=media)
         self.details.previewActivated.connect(lambda item: self.gallery.view([item]))   # RV
+        self.details.setDragData(lambda item: self.gallery.drag_mime([item]))        # drag it out
         fav = self.gallery.favourite_command()
         self.favourite_button = None
         if fav is not None:
