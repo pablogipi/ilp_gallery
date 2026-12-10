@@ -19,6 +19,7 @@ in ``_oui_private``.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Callable, Iterable
 
 import oui
@@ -102,7 +103,8 @@ class GalleryGrid(oui.Grid):
             top-right corner.
         tile_width: The tiles' picture width to start with; None for the theme's.
         tile_aspect: The pictures' width over height, the same for every tile: 1 for
-            square thumbnails (Megascans' spheres); None for oui's 16:9. Pictures
+            square thumbnails (Megascans' spheres); "auto" for the posters' own shape
+            (read from the first few once they're in); None for oui's 16:9. Pictures
             cover their frame, so a poster of another shape is cropped.
         media: An item's ``oui.Media``; the gallery's ``MediaCache`` by default.
         **kw: Any other ``oui.Grid`` argument (``status=``, ``empty=``, ...).
@@ -118,7 +120,7 @@ class GalleryGrid(oui.Grid):
         title: str = "name",
         badges: Badges | None = None,
         tile_width: int | None = None,
-        tile_aspect: float | None = None,
+        tile_aspect: float | str | None = None,
         media: Callable[[GalleryItem], oui.Media | None] | None = None,
         **kw: Any,
     ) -> None:
@@ -135,7 +137,11 @@ class GalleryGrid(oui.Grid):
         gallery.media_cache.changed.connect(self._view_.viewport().update)
         gallery.commandsChanged.connect(lambda: self.setShortcuts(gallery.shortcut_commands()))
         self._tile_aspect: float | None = None
-        if tile_aspect is not None:
+        self._auto_aspect = tile_aspect == "auto"
+        if self._auto_aspect:                       # from the first posters, once they're in
+            gallery.rows.rowsChanged.connect(self._guess_aspect)
+            self._guess_aspect()
+        elif tile_aspect is not None:
             self.setTileAspect(tile_aspect)
         if tile_width is not None:
             self.setTileWidth(tile_width)
@@ -170,6 +176,34 @@ class GalleryGrid(oui.Grid):
             raise ValueError(f"a tile aspect is a positive number, not {aspect!r}")
         self._tile_aspect = None if aspect is None else float(aspect)
         P.set_tile_aspect(self, self._tile_aspect)
+
+    #: posters read for tile_aspect="auto"
+    AUTO_SAMPLES = 8
+
+    def _guess_aspect(self, *args) -> None:
+        """tile_aspect="auto": the posters' own shape, from the headers of the first few
+        (their middle one): the first time there are posters to read."""
+        if not self._auto_aspect:
+            return
+        from .details import poster_path
+        aspects: list[float] = []
+        for item in self.gallery.rows.rows():
+            path = poster_path(item)
+            if not path or not os.path.isfile(path):
+                continue
+            size = QtGui.QImageReader(path).size()
+            if size.isValid() and size.height() > 0:
+                aspects.append(size.width() / size.height())
+            if len(aspects) >= self.AUTO_SAMPLES:
+                break
+        if not aspects:
+            return                                  # no posters yet: try with the next rows
+        self._auto_aspect = False
+        try:
+            self.gallery.rows.rowsChanged.disconnect(self._guess_aspect)
+        except (RuntimeError, TypeError):
+            pass
+        self.setTileAspect(round(sorted(aspects)[len(aspects) // 2], 3))
 
     def stepTileWidth(self, steps: int) -> None:
         """Bigger (positive) or smaller tiles, a tenth of a step each."""

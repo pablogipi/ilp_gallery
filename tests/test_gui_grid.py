@@ -330,3 +330,26 @@ def test_media_cache_gives_images_at_once_and_remakes_changed_items(app, media_d
     assert cache.media(changed) is None
     spin(app, lambda: cache.pending() == 0)
     assert _near(cache.media(changed).poster, "teal")
+
+
+def test_auto_tile_aspect_reads_the_posters(app, tmp_path):
+    from ilp_gallery.core import make_record
+    from ilp_gallery.gui import Gallery, GalleryGrid
+    paths = []
+    for i in range(3):
+        p = str(tmp_path / f"p{i}.jpg")
+        img = QtGui.QImage(400, 300, QtGui.QImage.Format.Format_RGB32)   # 4:3
+        img.fill(QtGui.QColor("grey"))
+        img.save(p)
+        paths.append(p)
+    g = Gallery()
+    grid = GalleryGrid(g, tile_aspect="auto")
+    assert grid.tileAspect() is None                  # nothing to read yet
+    g.set_items([make_record(p, id=f"i{i}", thumbnail=p) for i, p in enumerate(paths)])
+    app.processEvents()
+    assert grid.tileAspect() == round(4 / 3, 3)
+    g.set_items([make_record(paths[0], id="x", thumbnail=paths[0])])
+    app.processEvents()
+    assert grid.tileAspect() == round(4 / 3, 3)       # read once
+    g._poll_timer.stop()
+    grid.deleteLater()
