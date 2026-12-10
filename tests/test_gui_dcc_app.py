@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -241,3 +242,23 @@ def test_own_docs_resolve():
         for href in re.findall(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", page.read_text()):
             if not re.match(r"^[a-z][a-z0-9+.-]*:", href):
                 assert (page.parent / href).is_file(), f"{page.relative_to(docs)}: {href}"
+
+
+def test_docs_hold_the_resolve(app, monkeypatch, tmp_path):
+    """F1 opens the tool's page in a docs window with every resolved package that has docs,
+    so its links to ilp_gallery's pages open."""
+    pytest.importorskip("ilp_docs")
+    import ilp_docs
+    from ilp_gallery.gui import GalleryWindow
+    tool = tmp_path / "my_tool"
+    (tool / "docs").mkdir(parents=True)
+    (tool / "docs" / "README.md").write_text("# My tool\n\nIt does things.\n")
+    monkeypatch.setenv("REZ_MY_TOOL_ROOT", str(tool))
+    monkeypatch.setenv("REZ_ILP_GALLERY_ROOT", str(Path(__file__).resolve().parent.parent))
+    shown = {}
+    monkeypatch.setattr(ilp_docs, "show", lambda package, **kw: shown.update(package=package, **kw))
+    w = GalleryWindow(title="Docs", package="my_tool", docs_page="", docs_anchor="")
+    w.help_menu.docs.trigger()
+    assert shown["package"][0] == "my_tool" and "ilp_gallery" in shown["package"]
+    w.gallery._poll_timer.stop()
+    w.deleteLater()

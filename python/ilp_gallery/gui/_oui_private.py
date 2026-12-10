@@ -175,3 +175,35 @@ def follow_search(field) -> None:
             follow()
         except RuntimeError:                       # its clear button's Qt side is gone
             pass
+
+
+def docs_with_resolve(menu) -> None:
+    """Help > Documentation (F1) opens the tool's page in a docs window that holds every
+    package in the resolve with docs, not the tool's package alone: its links to another
+    package's pages (``ilp-docs:ilp_gallery/...``) then open, and the other packages are
+    in the window's package list. oui opens ``ilp_docs.show(package)``, whose window has
+    that one package, so such a link does nothing. Public fix: ``HelpMenu.openDocs``
+    showing ``[package, *the resolve's others]``."""
+    docs = getattr(menu, "docs", None)
+    if docs is None or not hasattr(menu, "openDocs"):
+        return
+    try:
+        from oui.ui.shells import help as oui_help
+        from ilp_docs.core import source
+    except ImportError:                            # no ilp_docs: oui's item stays off
+        return
+
+    def open_docs() -> None:
+        theme, _ = oui_help._owner(menu.parentWidget())
+        others = [name for name in source.resolved() if name != menu.package]
+        try:
+            import ilp_docs
+            ilp_docs.show([menu.package, *others], page=menu.docs_page,
+                          anchor=menu.docs_anchor, parent=menu._over(),
+                          dark=theme.mode != "light")
+        except LookupError:                        # oui's own path: its warning, item off
+            menu.openDocs()
+
+    docs.triggered.disconnect(menu.openDocs)
+    docs.triggered.connect(open_docs)
+    menu.open_docs_with_resolve = open_docs        # kept, and callable from tests

@@ -624,6 +624,7 @@ class GalleryWindow(oui.Window):
     ) -> None:
         super().__init__(title, package, embedded=embedded, docs_page=docs_page,
                          docs_anchor=docs_anchor, match_host_font=match_host_font, parent=parent)
+        P.docs_with_resolve(self.help_menu)
         if quit is None:
             from ..drag import current_host
             quit = not embedded and current_host() == "standalone"
