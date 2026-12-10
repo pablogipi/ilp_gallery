@@ -167,7 +167,7 @@ The grid's tiles are a fixed 16:9 (no per-source tile aspect), there is no movie
 
 Words match by prefix and the search runs as you type (FTS5 with bm25 ranking; the name counts most, then tags, then categories, then everything else). If the host's `sqlite3` has no FTS5, as in Nuke's bundled Python, a pure-Python index with the same query language and ranking is used instead. `ILP_GALLERY_SEARCH=fts5|python` forces one.
 
-Themes: by default the gallery matches the host (Houdini, Nuke, Maya) or uses `"fusion-dark"` standalone. `theme="sgi"` / `"sgi-dark"` / `"sgi-slate"` give a modern IRIX look, and `"fusion"` / `"fusion-dark"` / `"fusion-slate"` the same palettes in Qt's Fusion style; see `docs/API.md`, section 8. Accents are ignored, so `cafe` finds `Café`.
+Themes: by default the gallery matches the host (Houdini, Nuke, Maya) or uses `"fusion-dark"` standalone. `theme="sgi"` / `"sgi-dark"` / `"sgi-slate"` give a modern IRIX look, and `"fusion"` / `"fusion-dark"` / `"fusion-slate"` the same palettes in Qt's Fusion style; see `docs/reference/api.md`, section 8. Accents are ignored, so `cafe` finds `Café`.
 
 | Query | Meaning |
 |---|---|
@@ -203,9 +203,13 @@ Placeholders: `{id} {name} {asset_dir} {json} {path} {type_label} {thumbnail}` (
 
 Settings are stored per user with QSettings (`~/.config/ILPvfx/ILPGallery.conf`): export command, default library (loaded when no file is given on the command line) and Megascans root.
 
+## Docs
+
+The package's docs are in `docs/`, read with ilp_docs: `ilp-docs ilp_gallery`, or Help > Documentation (F1) in any gallery window. Artists' guide: [docs/user-guide/gallery-window.md](docs/user-guide/gallery-window.md). A tool built on the gallery gives its own page with `GalleryWindow(package="my_tool", docs_page="user-guide/my-tool")` and links to the shared guide with `ilp-docs:ilp_gallery/user-guide/gallery-window`.
+
 ## API (data sources, export callbacks, drag handlers)
 
-See **[docs/API.md](docs/API.md)**. In short:
+See **[docs/reference/api.md](docs/reference/api.md)**. In short:
 
 ```python
 from ilp_gallery import dcc
@@ -248,7 +252,7 @@ Set `ILP_GALLERY_LIBRARY` (one or more sources, `:`-separated) so panels open wi
 ```python
 # Houdini: shelf tool / Python shell (full browser window)
 from ilp_gallery import dcc; dcc.show("/path/to/megascans.json")
-#   pane tabs: build them in your tool's own .pypanel with GalleryWidget (see docs/API.md)
+#   pane tabs: build them in your tool's own .pypanel with GalleryWidget (see docs/reference/api.md)
 
 # Maya: dockable workspace control
 from ilp_gallery import dcc; dcc.show_maya("/jobs/lib/clips")

@@ -29,6 +29,13 @@ rez_install_files(
     DESTINATION .
 )
 
+# The package's docs, for ilp_docs (Help > Documentation)
+file(GLOB_RECURSE doc_files "docs/*")
+rez_install_files(
+    ${doc_files}
+    DESTINATION .
+)
+
 #file(REMOVE_RECURSE "houdini/otls/backup")
 #file(REMOVE_RECURSE "houdini/hip/backup")
 #file(GLOB_RECURSE houdini_files "houdini/*")

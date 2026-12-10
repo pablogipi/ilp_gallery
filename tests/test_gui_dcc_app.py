@@ -219,3 +219,25 @@ def test_ctrl_q_quits_standalone_only(app):
         assert other.quit_command is None
         other.gallery._poll_timer.stop()
         other.deleteLater()
+
+
+def test_docs_page_goes_to_help(app):
+    """F1 / Help > Documentation opens the page the tool names in its package's docs."""
+    from ilp_gallery.gui import GalleryWindow
+    w = GalleryWindow(title="Docs", package="my_tool", docs_page="user-guide/my-tool", docs_anchor="keys")
+    assert (w.help_menu.docs_page, w.help_menu.docs_anchor) == ("user-guide/my-tool", "keys")
+    w.gallery._poll_timer.stop()
+    w.deleteLater()
+
+
+def test_own_docs_resolve():
+    """ilp_gallery's docs: a front page with a section, the guide, and no dead links."""
+    import re
+    from pathlib import Path
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    readme = (docs / "README.md").read_text()
+    assert readme.startswith("---\nsection: Pipeline\n---")
+    for page in docs.rglob("*.md"):
+        for href in re.findall(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", page.read_text()):
+            if not re.match(r"^[a-z][a-z0-9+.-]*:", href):
+                assert (page.parent / href).is_file(), f"{page.relative_to(docs)}: {href}"

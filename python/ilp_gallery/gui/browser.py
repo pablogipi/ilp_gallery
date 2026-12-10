@@ -599,6 +599,10 @@ class GalleryWindow(oui.Window):
         title: The window's title.
         package: The rez package whose Help and settings the window uses.
         embedded: True inside a host's panel (``oui.dcc.<host>.dock``).
+        docs_page: The page Help > Documentation (F1) opens in the package's docs, without
+            ``.md``; empty opens its front page. ilp_gallery's own is
+            ``user-guide/gallery-window``.
+        docs_anchor: The heading on that page to scroll to.
         quit: A Quit command (Ctrl+Q, in a File menu) that closes the window: None for
             standalone only (never in a host, where Ctrl+Q is the host's).
         browser: Keyword arguments for the ``GalleryBrowser``.
@@ -612,12 +616,14 @@ class GalleryWindow(oui.Window):
         package: str = "ilp_gallery",
         embedded: bool = False,
         match_host_font: bool = False,
+        docs_page: str = "",
+        docs_anchor: str = "",
         quit: bool | None = None,
         browser: dict | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
-        super().__init__(title, package, embedded=embedded,
-                         match_host_font=match_host_font, parent=parent)
+        super().__init__(title, package, embedded=embedded, docs_page=docs_page,
+                         docs_anchor=docs_anchor, match_host_font=match_host_font, parent=parent)
         if quit is None:
             from ..drag import current_host
             quit = not embedded and current_host() == "standalone"
