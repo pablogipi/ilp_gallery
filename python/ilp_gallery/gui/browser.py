@@ -32,6 +32,7 @@ from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
 from .navigation import CategoryTree
 from .wheel import TileSizeWheel
+from .keys import PaneKeys
 from .panes import EdgeStrip, PaneFolding, TabbedPane
 from . import _oui_private as P
 
@@ -260,6 +261,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         # a search set from code (restored state, set_query) shows the clear button too
         self._search_field = self.toolbar.findChild(oui.SearchField)
         rows.searchChanged.connect(self._follow_search)
+        self.keys = PaneKeys(self)          # Tab round the open panes; Enter in each (gui/keys.py)
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
         self.gallery.commandsChanged.connect(

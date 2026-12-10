@@ -1,0 +1,119 @@
+"""Tab round the open panes, and Enter in each (gui/keys.py). Offscreen."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+oui = pytest.importorskip("oui")
+
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets  # noqa: E402
+
+from ilp_gallery.core import make_record  # noqa: E402
+from ilp_gallery.gui import GalleryBrowser  # noqa: E402
+from ilp_gallery.gui.keys import item_view  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def app():
+    return QtWidgets.QApplication.instance() or oui.standalone()
+
+
+def spin(app, n=10):
+    for _ in range(n):
+        app.processEvents()
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def browser(app, tmp_path):
+    p = str(tmp_path / "a.png")
+    QtGui.QImage(8, 8, QtGui.QImage.Format.Format_RGB32).save(p)
+    b = GalleryBrowser(drawer={"key": "name", "title": "Clips"}, remember="test.keys")
+    applied = []
+    b.gallery.register_exporter(lambda path: applied.append(path), label="Apply", default=True,
+                                threaded=False)
+    b.gallery.set_items([make_record(p, id=f"i{i}", name=f"clip{i}", thumbnail=p,
+                                     category_paths=[["locomotion"]]) for i in range(3)])
+    b.resize(1100, 700)
+    b.show()
+    b.activateWindow()
+    spin(app, 30)
+    b.applied = applied
+    yield b
+    b.gallery._poll_timer.stop()
+    b.close()
+    b.deleteLater()
+    spin(app)
+
+
+def focused(b):
+    w = QtWidgets.QApplication.focusWidget()
+    return b.keys._watched.get(w, w)
+
+
+def press(widget, key, mods=QtCore.Qt.KeyboardModifier.NoModifier):
+    QtTest.QTest.keyClick(widget, key, mods)
+
+
+def test_tab_goes_round_the_open_panes(app, browser):
+    b = browser
+    item_view(b.grid).setFocus()
+    spin(app)
+    seen = [focused(b)]
+    for _ in range(4):
+        press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+        spin(app)
+        seen.append(focused(b))
+    assert seen == ["gallery", "drawer", "details", "tree", "gallery"]
+    press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Backtab, QtCore.Qt.KeyboardModifier.ShiftModifier)
+    spin(app)
+    assert focused(b) == "tree"
+    b.folding.fold("drawer")                            # folded panes are skipped
+    b.folding.fold("tree")
+    item_view(b.grid).setFocus()
+    spin(app)
+    press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+    spin(app)
+    assert focused(b) == "details"
+    press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+    spin(app)
+    assert focused(b) == "gallery"
+    b._search_field.setFocus()                          # the search box: Tab to the gallery
+    spin(app)
+    press(b._search_field, QtCore.Qt.Key.Key_Tab)
+    spin(app)
+    assert focused(b) == "gallery"
+
+
+def test_enter_in_each_pane(app, browser):
+    b = browser
+    g = b.gallery
+    g.select(["i0", "i1"]) if hasattr(g, "select") else g.rows.setSelected(["i0", "i1"])
+    view = item_view(b.grid)
+    view.setFocus()
+    spin(app)
+    press(view, QtCore.Qt.Key.Key_Return)                # gallery: into the drawer
+    spin(app)
+    assert [e.key for e in b.drawer.entries()] == ["clip0", "clip1"]
+    dview = item_view(b.drawer.table)
+    dview.setFocus()
+    spin(app)
+    press(dview, QtCore.Qt.Key.Key_Return)               # drawer: its Apply on the enabled ones
+    spin(app, 20)
+    assert len(b.applied) == 2
+    b.details.setItem(g.library.get("i2"))
+    b.details.setFocus()
+    spin(app)
+    press(b.details, QtCore.Qt.Key.Key_Enter)            # preview: Apply on its item
+    spin(app, 20)
+    assert len(b.applied) == 3
+    tview = item_view(b.tree.table)
+    tview.setFocus()
+    spin(app)
+    press(tview, QtCore.Qt.Key.Key_Return)               # categories: to the gallery
+    spin(app)
+    assert focused(b) == "gallery"

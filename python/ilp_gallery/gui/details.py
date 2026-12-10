@@ -17,7 +17,7 @@ import os
 from typing import Any, Callable
 
 import oui
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.categories import display_name, item_paths
 from ..core.item import GalleryItem
@@ -165,6 +165,7 @@ class DetailsPane(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(body)
         oui.space(body, lay, margins="md", spacing="md")
 
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.preview = oui.MediaPreview(None, width="md")
         self.preview.setToolTip("Double-click to view")
         self.preview.installEventFilter(self)
@@ -259,6 +260,26 @@ class DetailsPane(QtWidgets.QWidget):
         if keep is not None and keep != (self._image_group, 0) and keep[0] in self.imageGroups():
             self.setImageGroup(keep[0])
             self.showImage(keep[1])
+
+    # --- focus: Tab reaches the pane (Enter runs the default exporter on its item) ---
+    def focusInEvent(self, event: QtGui.QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event: QtGui.QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.update()
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.hasFocus():                          # oui's focus ring, round the pane
+            theme = oui.theme(self)
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            p.setPen(QtGui.QPen(oui.color("border.focus", theme=theme), 1))
+            radius = theme.px("radius.control")
+            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            p.end()
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         if (watched is self.preview and event.type() == QtCore.QEvent.Type.MouseButtonDblClick
