@@ -64,6 +64,9 @@ class Gallery(QtCore.QObject):
         sourceLoaded: A source loaded: the source and its item count.
         sourceFailed: A source's load failed: the source and the error text.
         exportFinished: An export ended: the exporter, items done, items failed.
+        notice: Something to tell the user over the window for a moment: (text, variant),
+            oui's alert variants "ok", "info", "warning", "error". An export's ending
+            sends its message (``register_exporter(success=...)``); ``notify`` sends one.
         commandsChanged: An exporter or an action was added or removed.
         pinnedChanged: A pinned group (Favourites, the drawer's) was added, removed
             or its members changed.
@@ -73,6 +76,7 @@ class Gallery(QtCore.QObject):
     sourceLoaded = QtCore.Signal(object, int)
     sourceFailed = QtCore.Signal(object, str)
     exportFinished = QtCore.Signal(object, int, int)
+    notice = QtCore.Signal(str, str)        # (text, "ok" | "info" | "warning" | "error"): a toast
     commandsChanged = QtCore.Signal()
     pinnedChanged = QtCore.Signal()
 
@@ -722,20 +726,35 @@ class Gallery(QtCore.QObject):
         batch: bool = False,
         threaded: bool = True,
         sources: Iterable[str] | None = None,
+        success: str | Callable | None = None,
     ) -> Exporter:
         """Register an export callback (see ``ilp_gallery.core.exporters``).
 
         ``arg`` is what ``fn`` receives: "item", a field ("path", "id") or a metadata
         key ("json"). The first exporter, or the one with ``default=True``, is the
-        default (``export_command()``).
+        default (``export_command()``). ``success`` is the message shown over the
+        window once it ran: a template ("Asset {name} submitted to Monster";
+        ``{label} {count} {failed} {name} {names}``) or ``(items, ok, failed) -> str``;
+        None: "<label>: <names> done". Failures show in a warning.
         """
         ex = Exporter(fn=fn, label=label, arg=arg, batch=batch, threaded=threaded,
-                      sources=tuple(sources) if sources is not None else None)
+                      sources=tuple(sources) if sources is not None else None, success=success)
         self._exporters.append(ex)
         if default or self._default_exporter is None:
             self._default_exporter = ex
         self.commandsChanged.emit()
         return ex
+
+    def notify(self, text: str, variant: str = "ok") -> None:
+        """Tell the user something over the window for a moment (and in the Log)."""
+        self.logMessage.emit(text)
+        self.notice.emit(text, variant)
+
+    def _export_finished(self, exporter: Exporter, ok: int, failed: int, items=()) -> None:
+        self.exportFinished.emit(exporter, ok, failed)
+        if ok or failed:
+            text = exporter.message(list(items), ok, failed)
+            self.notice.emit(text, "ok" if ok and not failed else "warning" if ok else "error")
 
     def unregister_exporter(self, exporter: Exporter) -> None:
         if exporter in self._exporters:
@@ -765,7 +784,7 @@ class Gallery(QtCore.QObject):
         """``exporter`` as a Command (the same Command each time)."""
         cmd = self._export_commands.get(id(exporter))
         if cmd is None:
-            cmd = exporter_command(exporter, self.logMessage.emit, finished=self.exportFinished.emit)
+            cmd = exporter_command(exporter, self.logMessage.emit, finished=self._export_finished)
             self._export_commands[id(exporter)] = cmd
         return cmd
 

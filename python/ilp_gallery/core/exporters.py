@@ -124,6 +124,32 @@ class Exporter:
     batch: bool = False
     threaded: bool = True
     sources: tuple[str, ...] | None = None
+    success: "str | Callable[[list[GalleryItem], int, int], str] | None" = None
+
+    def message(self, items: list[GalleryItem], ok: int, failed: int) -> str:
+        """What to tell the user once it ran on ``items`` (``ok`` done, ``failed`` not).
+
+        ``success`` is a template with ``{label}``, ``{count}`` (how many went well),
+        ``{failed}``, ``{name}`` (the first item's name) and ``{names}`` (the first few),
+        or a function ``(items, ok, failed) -> str``; None says "<label>: <names> done".
+        Failures always say how many failed, after it."""
+        items = [it for it in items if self.accepts(it)]
+        names = ", ".join(it.name for it in items[:3]) + ("…" if len(items) > 3 else "")
+        fields = {"label": self.label, "count": ok, "failed": failed,
+                  "name": items[0].name if items else "", "names": names}
+        if ok:
+            if callable(self.success):
+                text = self.success(items, ok, failed)
+            else:
+                try:
+                    text = (self.success or "{label}: {names} done").format(**fields)
+                except (KeyError, IndexError, ValueError):
+                    text = str(self.success)
+        else:
+            text = f"{self.label} failed"
+        if failed:
+            text += f" ({failed} failed: see the Log)" if ok else f" for {failed}: see the Log"
+        return text
 
     def accepts(self, item: GalleryItem) -> bool:
         if self.sources is not None and item.source not in self.sources:

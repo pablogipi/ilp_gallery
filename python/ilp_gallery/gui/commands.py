@@ -47,20 +47,23 @@ def exporter_command(
     """A Command running ``exporter`` on the selected items.
 
     ``log`` gets every line the exporter writes, in the GUI thread. ``finished`` is
-    called with ``(exporter, ok, failed)`` once it ends, stopped or not.
+    called with ``(exporter, ok, failed, items)`` once it ends, stopped or not.
     """
 
-    def report(result) -> None:
+    def report(result, items=()) -> None:
         ok, failed = result if result else (0, 0)
         if finished is not None:
-            finished(exporter, ok, failed)
+            try:
+                finished(exporter, ok, failed, list(items))
+            except TypeError:                     # a (exporter, ok, failed) callback
+                finished(exporter, ok, failed)
 
     enabled = lambda items: _accepted(exporter, items)  # noqa: E731
 
     if not exporter.threaded:
 
         def run(items: list[GalleryItem]) -> None:
-            report(exporter.run(list(items), log))
+            report(exporter.run(list(items), log), items)
 
         return oui.Command(
             exporter.label, run=run, enabled=enabled, icon=icon, shortcut=shortcut
@@ -83,8 +86,8 @@ def exporter_command(
         prepare=lambda items: list(items),
         work=work,
         item=lambda items, line: log(str(line)),
-        done=lambda items, result: report(result),
-        stopped=lambda items, result: report(result),
+        done=lambda items, result: report(result, items),
+        stopped=lambda items, result: report(result, items),
         enabled=enabled,
         icon=icon,
         shortcut=shortcut,

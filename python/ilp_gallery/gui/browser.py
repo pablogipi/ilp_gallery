@@ -34,6 +34,7 @@ from .navigation import CategoryTree
 from .wheel import TileSizeWheel
 from .keys import PaneKeys
 from .panes import EdgeStrip, PaneFolding, TabbedPane
+from .toast import ToastStack
 from . import _oui_private as P
 
 SEARCH_PLACEHOLDER = "Search name, tags, category"
@@ -263,6 +264,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         rows.searchChanged.connect(self._follow_search)
         self.keys = PaneKeys(self)          # Tab round the open panes; Enter in each (gui/keys.py)
         QtWidgets.QApplication.instance().focusChanged.connect(self._focus_moved)
+        # what an action did, over the top of the panes for a moment (gui/toast.py)
+        self.toasts = ToastStack(self, anchor=self.split)
+        self.gallery.notice.connect(self.toasts.show_message)
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
         self.gallery.commandsChanged.connect(
