@@ -261,25 +261,8 @@ class DetailsPane(QtWidgets.QWidget):
             self.setImageGroup(keep[0])
             self.showImage(keep[1])
 
-    # --- focus: Tab reaches the pane (Enter runs the default exporter on its item) ---
-    def focusInEvent(self, event: QtGui.QFocusEvent) -> None:
-        super().focusInEvent(event)
-        self.update()
-
-    def focusOutEvent(self, event: QtGui.QFocusEvent) -> None:
-        super().focusOutEvent(event)
-        self.update()
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        super().paintEvent(event)
-        if self.hasFocus():                          # oui's focus ring, round the pane
-            theme = oui.theme(self)
-            p = QtGui.QPainter(self)
-            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            p.setPen(QtGui.QPen(oui.color("border.focus", theme=theme), 1))
-            radius = theme.px("radius.control")
-            p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
-            p.end()
+    # Tab reaches the pane (Enter runs the default exporter on its item); the browser's
+    # pane tab and ring show where the focus is.
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         if (watched is self.preview and event.type() == QtCore.QEvent.Type.MouseButtonDblClick

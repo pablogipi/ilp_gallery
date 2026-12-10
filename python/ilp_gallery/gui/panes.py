@@ -45,6 +45,7 @@ class PaneTab(QtWidgets.QWidget):
         self._vertical = vertical
         self._foldable = foldable
         self._hover = False
+        self._active = False                # its pane has the keyboard focus
         self._spring = QtCore.QTimer(self, singleShot=True, interval=SPRING_MS)
         self._spring.timeout.connect(self.clicked.emit)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_Hover)
@@ -59,6 +60,15 @@ class PaneTab(QtWidgets.QWidget):
     # -- what it shows ------------------------------------------------------
     def title(self) -> str:
         return self._title
+
+    def setActive(self, active: bool) -> None:
+        """Its pane has the keyboard focus: the tab is outlined in oui's focus colour."""
+        if active != self._active:
+            self._active = active
+            self.update()
+
+    def isActive(self) -> bool:
+        return self._active
 
     def setTitle(self, title: str) -> None:
         if title != self._title:
@@ -162,13 +172,13 @@ class PaneTab(QtWidgets.QWidget):
         square = QtGui.QPainterPath()
         square.addRect(flat)
         path = path.united(square)
-        p.setPen(QtGui.QPen(color("border.default"), 1))
+        p.setPen(QtGui.QPen(color("border.focus" if self._active else "border.default"), 1))
         p.setBrush(color("surface.hover" if (self._hover and self._vertical) else "surface.raised"))
         p.drawPath(path)
 
         # the title
         p.setFont(font)
-        p.setPen(color("text.primary" if self._hover else "text.secondary"))
+        p.setPen(color("text.primary" if (self._hover or self._active) else "text.secondary"))
         if self._vertical:
             p.save()
             p.translate(r.center().x(), r.top() + pad)
@@ -223,8 +233,60 @@ class EdgeStrip(QtWidgets.QWidget):
         self.setVisible(shown)
 
 
+FOCUS_HINT_MS = 2000        # how long a pane that takes the focus shows its ring
+FOCUS_FADE_MS = 1000        # then how long the ring takes to fade
+
+
+class _FocusRing(QtWidgets.QWidget):
+    """oui's focus ring round a pane, over it, letting the mouse through; it fades."""
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground)
+        self._opacity = 0.0
+        self._fade = QtCore.QVariantAnimation(self, startValue=1.0, endValue=0.0, duration=FOCUS_FADE_MS)
+        self._fade.valueChanged.connect(self._set_opacity)
+        self._hold = QtCore.QTimer(self, singleShot=True, interval=FOCUS_HINT_MS)
+        self._hold.timeout.connect(self._fade.start)
+        self.hide()
+
+    def _set_opacity(self, value: float) -> None:
+        self._opacity = float(value)
+        self.setVisible(self._opacity > 0.01)
+        self.update()
+
+    def flash(self) -> None:
+        """Show it now, then fade it after a while."""
+        self._fade.stop()
+        self._set_opacity(1.0)
+        self.raise_()
+        self._hold.start()
+
+    def clear(self) -> None:
+        self._hold.stop()
+        self._fade.stop()
+        self._set_opacity(0.0)
+
+    def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
+        theme = oui.theme(self)
+        c = oui.color("border.focus", theme=theme)
+        c.setAlphaF(c.alphaF() * self._opacity)
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtGui.QPen(c, 2))
+        radius = theme.px("radius.control")
+        p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), radius, radius)
+        p.end()
+
+
 class TabbedPane(QtWidgets.QWidget):
-    """A pane under its title tab: ``content`` with a PaneTab on top."""
+    """A pane under its title tab: ``content`` with a PaneTab on top.
+
+    ``setFocused(True)`` (the browser calls it as the keyboard focus moves): its tab
+    is outlined while the pane has the focus, and a ring round the pane shows for a
+    couple of seconds, so it's plain where the keys go.
+    """
 
     def __init__(self, content: QtWidgets.QWidget, title: str, edge: str = "left", *,
                  foldable: bool = True, parent: QtWidgets.QWidget | None = None) -> None:
@@ -236,6 +298,29 @@ class TabbedPane(QtWidgets.QWidget):
         lay.addWidget(self.tab, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(content, 1)
         self.setSizePolicy(content.sizePolicy())
+        self._ring = _FocusRing(self)
+        self._focused = False
+
+    def setFocused(self, focused: bool) -> None:
+        if focused == self._focused:
+            return
+        self._focused = focused
+        self.tab.setActive(focused)
+        if focused:
+            self._place_ring()
+            self._ring.flash()
+        else:
+            self._ring.clear()
+
+    def isFocused(self) -> bool:
+        return self._focused
+
+    def _place_ring(self) -> None:
+        self._ring.setGeometry(self.content.geometry())   # round the pane, under its tab
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place_ring()
 
 
 class PaneFolding(QtCore.QObject):

@@ -262,6 +262,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         self._search_field = self.toolbar.findChild(oui.SearchField)
         rows.searchChanged.connect(self._follow_search)
         self.keys = PaneKeys(self)          # Tab round the open panes; Enter in each (gui/keys.py)
+        QtWidgets.QApplication.instance().focusChanged.connect(self._focus_moved)
         self.gallery.media_cache.changed.connect(self._show_current)
         self.gallery.media_cache.changed.connect(rows.refresh)          # list rows' icons
         self.gallery.commandsChanged.connect(
@@ -460,6 +461,25 @@ class GalleryBrowser(QtWidgets.QWidget):
     def _follow_search(self, *args) -> None:
         if self._search_field is not None:
             P.follow_search(self._search_field)
+
+    def tabbedPanes(self) -> list[TabbedPane]:
+        """The panes under a title tab (the tiles', when they have one, the drawer, the
+        preview, the categories)."""
+        names = ("items_pane", "drawer_pane", "details_pane", "tree_pane")
+        return [p for p in (getattr(self, n, None) for n in names) if isinstance(p, TabbedPane)]
+
+    def _focus_moved(self, _old: QtWidgets.QWidget | None, new: QtWidgets.QWidget | None) -> None:
+        """Show where the keyboard focus is: the pane holding it gets its tab outlined
+        and a ring for a moment (oui draws focus on single widgets, not on panes)."""
+        try:
+            panes = self.tabbedPanes()
+        except RuntimeError:                       # this browser's Qt side is gone
+            return
+        for pane in panes:
+            try:
+                pane.setFocused(new is not None and (new is pane or pane.isAncestorOf(new)))
+            except RuntimeError:
+                pass
 
     # --- folded panes ----------------------------------------------------
     def _side_shown(self) -> None:

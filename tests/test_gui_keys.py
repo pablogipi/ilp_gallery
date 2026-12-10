@@ -117,3 +117,23 @@ def test_enter_in_each_pane(app, browser):
     press(tview, QtCore.Qt.Key.Key_Return)               # categories: to the gallery
     spin(app)
     assert focused(b) == "gallery"
+
+
+def test_the_pane_with_the_focus_shows_it(app, browser):
+    b = browser
+    item_view(b.grid).setFocus()
+    spin(app)
+    assert b.items_pane.isFocused() and b.items_pane.tab.isActive()
+    assert b.items_pane._ring.isVisible()                     # the ring, for a moment
+    press(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+    spin(app)
+    assert b.drawer_pane.isFocused() and not b.items_pane.isFocused()
+    assert not b.items_pane._ring.isVisible() and b.drawer_pane._ring.isVisible()
+    ring = b.drawer_pane._ring
+    ring._hold.setInterval(10)
+    ring._fade.setDuration(50)
+    ring.flash()
+    end = time.monotonic() + 2
+    while ring.isVisible() and time.monotonic() < end:
+        spin(app, 2)
+    assert not ring.isVisible() and b.drawer_pane.tab.isActive()   # the ring fades; the tab stays
