@@ -12,6 +12,10 @@ Enter:
 * preview: runs the default exporter on the item it shows
 * categories: goes to the gallery, showing the category picked
 
+Arrows: a list that takes the focus with nothing current starts on its first row (a
+gallery of one item could not be reached by the arrows), and Right on a category with
+nothing under it goes on to the gallery.
+
 Double-click keeps oui's meaning everywhere (View, or the default action).
 """
 
@@ -33,6 +37,29 @@ def item_view(widget: QtWidgets.QWidget | None) -> QtWidgets.QAbstractItemView |
     if widget is None or isinstance(widget, QtWidgets.QAbstractItemView):
         return widget
     return widget.findChild(QtWidgets.QAbstractItemView)
+
+
+_ARROWS = (QtCore.Qt.Key.Key_Up, QtCore.Qt.Key.Key_Down, QtCore.Qt.Key.Key_Left, QtCore.Qt.Key.Key_Right)
+
+
+def start_on_first(view: QtWidgets.QAbstractItemView) -> bool:
+    """Make ``view``'s first row current (and selected) when it has none, or select the
+    current row when nothing is selected; True if it did. Arrow keys move from the
+    current row, so with none (or one row) they went nowhere."""
+    model = view.model()
+    if model is None or model.rowCount() == 0:
+        return False
+    current = view.currentIndex()
+    if not current.isValid():
+        view.setCurrentIndex(model.index(0, 0))
+        return True
+    selection = view.selectionModel()
+    if selection is not None and not selection.isSelected(current) and not selection.hasSelection():
+        # current but not selected (one item: the arrows have nowhere to go): select it
+        selection.select(current, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect
+                         | QtCore.QItemSelectionModel.SelectionFlag.Rows)
+        return True
+    return False
 
 
 class PaneKeys(QtCore.QObject):
@@ -86,6 +113,8 @@ class PaneKeys(QtCore.QObject):
         if widget is None:
             return False
         widget.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+        if isinstance(widget, QtWidgets.QAbstractItemView):
+            start_on_first(widget)
         return True
 
     def step(self, current: str, forward: bool = True) -> bool:
@@ -106,6 +135,13 @@ class PaneKeys(QtCore.QObject):
         if kind not in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.ShortcutOverride):
             return False
         key, mods = event.key(), event.modifiers()
+        if kind == QtCore.QEvent.Type.KeyPress and key in _ARROWS and isinstance(watched, QtWidgets.QAbstractItemView):
+            if start_on_first(watched):
+                return True                     # the first arrow lands on the first row
+            if (name == "tree" and key == QtCore.Qt.Key.Key_Right
+                    and not watched.model().hasChildren(watched.currentIndex())):
+                return self.focus("gallery")    # nothing to open here: on to the gallery
+            return False
         tab = key == QtCore.Qt.Key.Key_Tab and mods == QtCore.Qt.KeyboardModifier.NoModifier
         backtab = key == QtCore.Qt.Key.Key_Backtab
         enter = key in _ENTER and mods in _PLAIN

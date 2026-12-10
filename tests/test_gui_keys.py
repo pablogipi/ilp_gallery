@@ -137,3 +137,43 @@ def test_the_pane_with_the_focus_shows_it(app, browser):
     while ring.isVisible() and time.monotonic() < end:
         spin(app, 2)
     assert not ring.isVisible() and b.drawer_pane.tab.isActive()   # the ring fades; the tab stays
+
+
+def test_arrows_start_on_the_first_row_and_right_leaves_a_leaf(app, browser):
+    b = browser
+    b.gallery.set_query("clip2")                          # one item shown
+    spin(app, 30)
+    view = item_view(b.grid)
+    view.setCurrentIndex(QtCore.QModelIndex())
+    b.gallery.rows.setSelected([]) if hasattr(b.gallery.rows, "setSelected") else None
+    view.setFocus()
+    spin(app)
+    press(view, QtCore.Qt.Key.Key_Right)
+    spin(app)
+    assert view.currentIndex().isValid()
+    assert [it.id for it in b.gallery.selected_items()] == ["i2"]
+    tview = item_view(b.tree.table)
+    tview.setFocus()
+    spin(app)
+    leaf = next(tview.model().index(r, 0) for r in range(tview.model().rowCount())
+                if not tview.model().hasChildren(tview.model().index(r, 0)))
+    tview.setCurrentIndex(leaf)
+    press(tview, QtCore.Qt.Key.Key_Right)
+    spin(app)
+    assert focused(b) == "gallery"
+
+
+def test_an_arrow_selects_the_only_item(app, browser):
+    b = browser
+    b.gallery.set_query("clip1")
+    spin(app, 30)
+    view = item_view(b.grid)
+    view.setFocus()
+    spin(app)
+    view.setCurrentIndex(view.model().index(0, 0))
+    view.selectionModel().clearSelection()
+    spin(app)
+    assert not b.gallery.selected_items()
+    press(view, QtCore.Qt.Key.Key_Down)
+    spin(app)
+    assert [it.id for it in b.gallery.selected_items()] == ["i1"]
