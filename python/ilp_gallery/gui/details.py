@@ -133,7 +133,11 @@ class DetailsPane(QtWidgets.QWidget):
         rows: What the field list shows for an item: ``(label, value)`` pairs.
             ``detail_rows`` by default.
         media: The item's ``oui.Media``. ``item_media`` by default.
+
+    ``previewActivated(item)``: the preview was double-clicked (the browser views it).
     """
+
+    previewActivated = QtCore.Signal(object)
 
     def __init__(
         self,
@@ -162,6 +166,8 @@ class DetailsPane(QtWidgets.QWidget):
         oui.space(body, lay, margins="md", spacing="md")
 
         self.preview = oui.MediaPreview(None, width="md")
+        self.preview.setToolTip("Double-click to view")
+        self.preview.installEventFilter(self)
         lay.addWidget(self.preview)
 
         # more images: a button per group, then arrows round the current one's label
@@ -253,6 +259,13 @@ class DetailsPane(QtWidgets.QWidget):
         if keep is not None and keep != (self._image_group, 0) and keep[0] in self.imageGroups():
             self.setImageGroup(keep[0])
             self.showImage(keep[1])
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if (watched is self.preview and event.type() == QtCore.QEvent.Type.MouseButtonDblClick
+                and self._item is not None):
+            self.previewActivated.emit(self._item)
+            return True
+        return super().eventFilter(watched, event)
 
     # --- more images -----------------------------------------------------------
     def imageGroups(self) -> list[str]:

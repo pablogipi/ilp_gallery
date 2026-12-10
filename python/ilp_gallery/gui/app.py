@@ -33,9 +33,18 @@ ENV = {
 }
 
 
+ENV_ALIASES = {"view_command": ("ILP_GALLERY_VIEW_COMMAND",)}    # the old window's name
+
+
 def default_view_command() -> str:
-    """``rv {previews}`` when RV is on PATH, else nothing."""
-    return "rv {previews}" if shutil.which("rv") else ""
+    """RV: ``rv {previews}`` when it's on PATH, else through rez when that's there (a
+    host's environment rarely has RV in it), else ``rv {previews}`` anyway, so View is
+    always offered and a missing player says so in the log."""
+    if shutil.which("rv"):
+        return "rv {previews}"
+    if shutil.which("rez-env"):
+        return "rez-env rv -- rv {previews}"
+    return "rv {previews}"
 
 
 def setting(name: str) -> str:
@@ -43,9 +52,10 @@ def setting(name: str) -> str:
     saved = oui.Settings(PACKAGE).get(f"app.{name}", "")
     if saved:
         return saved
-    env = os.environ.get(ENV.get(name, ""), "")
-    if env:
-        return env
+    for var in (ENV.get(name, ""), *ENV_ALIASES.get(name, ())):
+        env = os.environ.get(var, "") if var else ""
+        if env:
+            return env
     return default_view_command() if name == "view_command" else ""
 
 

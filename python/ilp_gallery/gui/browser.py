@@ -164,6 +164,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.grid.tileWidthChanged.connect(self._tile_width_changed)
 
         self.details = DetailsPane(media=media)
+        self.details.previewActivated.connect(lambda item: self.gallery.view([item]))   # RV
         fav = self.gallery.favourite_command()
         self.favourite_button = None
         if fav is not None:

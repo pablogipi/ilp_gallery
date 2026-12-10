@@ -309,3 +309,47 @@ def test_pane_holder_builds_its_panel_just_after(app):
     assert isinstance(holder.content, QtWidgets.QLabel) and got == [holder.content]
     assert holder.build() is holder.content and made == [1]   # once
     holder.deleteLater()
+
+
+def test_view_from_the_menu_double_click_and_the_details_preview(app, tmp_path, monkeypatch):
+    from PySide6 import QtTest
+    from ilp_gallery.core import make_record
+    from ilp_gallery.gui import GalleryBrowser
+    import ilp_gallery.gui.app as gapp
+    monkeypatch.setenv("ILP_GALLERY_VIEW_COMMAND", "myplayer {previews}")   # the old window's name
+    monkeypatch.delenv("ILP_GALLERY_PREVIEW_CMD", raising=False)
+    monkeypatch.setattr(gapp.oui.Settings, "get", lambda self, key, default="": default)
+    assert gapp.setting("view_command") == "myplayer {previews}"
+    monkeypatch.delenv("ILP_GALLERY_VIEW_COMMAND")
+    assert gapp.setting("view_command")                     # always something: RV, through rez if needed
+
+    b = GalleryBrowser()
+    g = b.gallery
+    g.register_exporter(lambda path: None, label="Apply", default=True)
+    g.set_view_command("myplayer {previews}", field="movie")
+    p = str(tmp_path / "a.png")
+    QtGui.QImage(8, 8, QtGui.QImage.Format.Format_RGB32).save(p)
+    g.set_items([make_record(p, id="a", thumbnail=p, movie="/m/a.mov")])
+    app.processEvents()
+    item = g.library.get("a")
+    assert g.activate_command() is g.view_command()         # double-click views, not Apply
+    titles = [c.state([item]).title for c in _commands(g.menu([item]))]
+    assert "View" in titles and "Apply" in titles
+    viewed = []
+    monkeypatch.setattr(g, "view", lambda items=None: viewed.append([i.id for i in items]) or 1)
+    b.details.setItem(item)
+    b.resize(900, 600)
+    b.show()
+    app.processEvents()
+    QtTest.QTest.mouseDClick(b.details.preview, QtCore.Qt.MouseButton.LeftButton)
+    assert viewed == [["a"]]
+    g._poll_timer.stop()
+    b.close()
+    b.deleteLater()
+
+
+def _commands(menu):
+    out = []
+    for entry in menu:
+        out += _commands(entry.commands) if isinstance(entry, oui.Section) else [entry]
+    return out
