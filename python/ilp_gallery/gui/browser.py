@@ -32,6 +32,7 @@ from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
 from .navigation import CategoryTree
 from .wheel import TileSizeWheel
+from .panes import EdgeStrip, PaneFolding, TabbedPane
 from . import _oui_private as P
 
 SEARCH_PLACEHOLDER = "Search name, tags, category"
@@ -68,9 +69,11 @@ class GalleryBrowser(QtWidgets.QWidget):
         unique_titles: Add ``list_extras`` to the titles (tiles, list, drawer) that
             several items share, so each one can be told apart: two "run · fwd · 001"
             clips become "run · fwd · 001 · bob" and "· amy".
-        folded: Panes that start folded to their edge: "tree", "details" (a compact
-            panel shows just the tiles and the drawer). A drag on the pane's edge
-            opens it; restored UI state wins.
+        folded: Panes that start folded to their edge: "tree", "details", "drawer"
+            (a compact panel shows just the tiles and the drawer). Each pane's title
+            tab has an arrow that folds it; a folded pane's tab stands on its edge and
+            opens it again. Restored UI state wins.
+        items_title: The tiles pane's tab ("Motion Clips", say); None for none.
         remember: Name under which the split keeps its sizes in this process.
     """
 
@@ -94,6 +97,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         list_extras: Callable[[GalleryItem, bool], list[str]] | None = None,
         unique_titles: bool = False,
         folded: Iterable[str] = (),
+        items_title: str | None = "Items",
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -184,22 +188,45 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.gallery.commandsChanged.connect(self._drawer_viewer)
             self._drawer_run()
             self._drawer_viewer()
+        # Each pane under its title tab; the arrow folds it to a strip on its edge.
+        self.left_strip, self.right_strip = EdgeStrip("left"), EdgeStrip("right")
+        self.folding = PaneFolding(self.left_strip, self.right_strip, self)
+        self.folding.changed.connect(lambda *a: self._state_changed())
         self.split = oui.Split(remember=remember)
         if self.tree is not None:
-            self.split.add(self.tree, name="categories", collapsible=True)
-        self.split.add(self.views, name="items", stretch=1)
+            self.tree_pane = TabbedPane(self.tree, "Categories", "left")
+            self.split.add(self.tree_pane, name="categories", collapsible=True)
+        if items_title:
+            self.items_pane = TabbedPane(self.views, items_title, foldable=False)
+            self.split.add(self.items_pane, name="items", stretch=1)
+        else:
+            self.items_pane = self.views
+            self.split.add(self.views, name="items", stretch=1)
+        self.details_pane = TabbedPane(self.details, "Preview", "right")
         if self.drawer is not None:
+            self.drawer_pane = TabbedPane(self.drawer, self.drawer.title, "right")
+            self.drawer.heading.hide()                       # its count is on the tab
+            self.drawer.headingChanged.connect(lambda text: self.folding.setTitle("drawer", text))
             self.side = oui.Split(orientation="vertical", remember=f"{remember}.side")
-            self.side.add(self.drawer, name="drawer", stretch=1)
+            self.side.add(self.drawer_pane, name="drawer", stretch=1)
             if details:
-                self.side.add(self.details, name="details", stretch=1, collapsible=True)
+                self.side.add(self.details_pane, name="details", stretch=1, collapsible=True)
             else:
-                self.details.hide()
+                self.details_pane.hide()
             self.split.add(self.side, name="side", collapsible=True)
         elif details:
-            self.split.add(self.details, name="details", collapsible=True)
+            self.split.add(self.details_pane, name="details", collapsible=True)
         else:
-            self.details.hide()
+            self.details_pane.hide()
+        if self.tree is not None:
+            self.folding.add("tree", self.tree_pane, "left")
+        if self.drawer is not None:
+            self.folding.add("drawer", self.drawer_pane, "right", after=self._side_shown)
+        if details:
+            self.folding.add("details", self.details_pane, "right",
+                             after=self._side_shown if self.drawer is not None else None)
+        if self.drawer is not None:
+            self.folding.setTitle("drawer", self.drawer.heading.text() or self.drawer.title)
 
         self.log = oui.Log()
         self.log_pane = oui.Collapsible("Log", self.log)
@@ -218,7 +245,13 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.top = top
         self._row1: QtWidgets.QHBoxLayout | None = None     # addToolbarWidget(row=1)
         lay.addLayout(top)
-        lay.addWidget(self.split, 1)
+        middle = QtWidgets.QHBoxLayout()
+        oui.space(self, middle, margins=0, spacing="xs")
+        middle.addWidget(self.left_strip)
+        middle.addWidget(self.split, 1)
+        middle.addWidget(self.right_strip)
+        lay.addLayout(middle, 1)
+        self._middle = middle                            # the panes, between the edge strips
         lay.addWidget(self.log_pane)
 
         rows.currentChanged.connect(self._show_current)
@@ -233,15 +266,16 @@ class GalleryBrowser(QtWidgets.QWidget):
             lambda: self.list.setShortcuts(self.gallery.shortcut_commands()))
         self.gallery.pinnedChanged.connect(self.grid.view().viewport().update)
 
-        unknown = set(folded) - {"tree", "details"}
+        unknown = set(folded) - {"tree", "details", "drawer"}
         if unknown:
-            raise ValueError(f"panes that fold are 'tree' and 'details', not {sorted(unknown)}")
-        self._folded = set(folded)
-        self._sizes_given = False                # setUiState gave pane sizes: no folding
+            raise ValueError(f"panes that fold are 'tree', 'details' and 'drawer', not {sorted(unknown)}")
+        self._start_folded = list(folded)
 
         self._state_quiet = False
         self._state_signal = QtCore.QTimer(self, singleShot=True, interval=150)
         self._state_signal.timeout.connect(self.uiStateChanged)
+        for name in self._start_folded:
+            self.folding.fold(name)
         changes = [rows.searchChanged, rows.filtersChanged, self.grid.tileWidthChanged,
                    self.split.splitterMoved, self.log_pane.toggled]
         if self.drawer is not None:
@@ -317,7 +351,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             oui.space(self, self._row1, margins=0, spacing="sm")
             self._row1.addStretch(1)
             lay = self.layout()
-            lay.insertLayout(lay.indexOf(self.split), self._row1)
+            lay.insertLayout(lay.indexOf(self._middle), self._row1)
         return self._row1
 
     def _row1_insert(self, widget: QtWidgets.QWidget) -> None:
@@ -426,22 +460,10 @@ class GalleryBrowser(QtWidgets.QWidget):
             P.follow_search(self._search_field)
 
     # --- folded panes ----------------------------------------------------
-    def showEvent(self, event: QtGui.QShowEvent) -> None:
-        super().showEvent(event)
-        if self._folded:
-            folded, self._folded = self._folded, set()
-            QtCore.QTimer.singleShot(0, lambda: self._fold(folded))   # once the split has sizes
-
-    def _fold(self, names: set[str]) -> None:
-        if self._sizes_given:
-            return
-        if "tree" in names and self.tree is not None:
-            _fold_pane(self.split, self.tree, self.views)
-        if "details" in names and self.details.parent() is not None and not self.details.isHidden():
-            if self.drawer is not None:
-                _fold_pane(self.side, self.details, self.drawer)
-            else:
-                _fold_pane(self.split, self.details, self.views)
+    def _side_shown(self) -> None:
+        """The drawer and details column shows while either is open."""
+        open_ = [n for n in ("drawer", "details") if n in self.folding.names() and not self.folding.isFolded(n)]
+        self.side.setVisible(bool(open_))
 
     # --- UI state --------------------------------------------------------
     def uiState(self, include_drawer: bool = False) -> dict:
@@ -456,6 +478,7 @@ class GalleryBrowser(QtWidgets.QWidget):
             "view": self.viewMode(),
             "split": self.split.state(),
             "log": not self.log_pane.isCollapsed(),
+            "folded": self.folding.folded(),
         }
         if self.filter_state is not None:
             state["filters"] = self.filter_state.state()
@@ -481,8 +504,9 @@ class GalleryBrowser(QtWidgets.QWidget):
         try:
             if isinstance(state.get("split"), dict):
                 self.split.setState(state["split"])
-                if any(isinstance(v, dict) and v for v in state["split"].values()):
-                    self._sizes_given = True         # sizes someone set: no folding over them
+            if isinstance(state.get("folded"), list):
+                for name in self.folding.names():
+                    self.folding.setFolded(name, name in state["folded"])
             if self.drawer is not None and isinstance(state.get("side"), dict):
                 self.side.setState(state["side"])
             if state.get("view") in ("grid", "list"):
@@ -568,7 +592,7 @@ class GalleryWindow(oui.Window):
         if gallery is None:
             gallery = Gallery(parent=self)
         self.gallery = gallery
-        self.browser = GalleryBrowser(gallery, **(browser or {}))
+        self.browser = GalleryBrowser(gallery, **({"items_title": title} | (browser or {})))   # the tiles' tab
         self.setCentralWidget(self.browser)
 
         self._footer = oui.Footer()
@@ -630,13 +654,3 @@ def show_gallery(
     window.show()
     return window
 
-
-def _fold_pane(split: oui.Split, pane: QtWidgets.QWidget, to: QtWidgets.QWidget) -> None:
-    """Fold ``pane`` of ``split`` to its edge, its room going to ``to``."""
-    sizes = split.sizes()
-    i, j = split.indexOf(pane), split.indexOf(to)
-    if i < 0 or j < 0 or not sizes[i]:
-        return
-    sizes[j] += sizes[i]
-    sizes[i] = 0
-    split.setSizes(sizes)

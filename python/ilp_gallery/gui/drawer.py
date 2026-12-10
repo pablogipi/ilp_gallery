@@ -65,6 +65,8 @@ class Drawer(QtWidgets.QWidget):
         showRequested: Show this item in the gallery.
     """
 
+    headingChanged = QtCore.Signal(str)     # "Clips: 3", for a pane tab showing it
+
     entriesChanged = QtCore.Signal(list)
     currentChanged = QtCore.Signal(object)
     showRequested = QtCore.Signal(object)
@@ -440,6 +442,7 @@ class Drawer(QtWidgets.QWidget):
             self._syncing = False
         n = len(self._entries)
         self.heading.setText(f"{self.title}: {n}" + (f"  ({enabled} enabled)" if enabled != n else ""))
+        self.headingChanged.emit(self.heading.text())
         status = [f"{outdated} outdated"] * bool(outdated) + [f"{missing} missing"] * bool(missing)
         self.status.setText("  ·  ".join(status))
         self.update_button.setVisible(outdated > 0)

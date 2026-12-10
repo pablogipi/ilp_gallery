@@ -213,30 +213,34 @@ def test_details_pane_alone(app, records):
 def test_panes_can_start_folded(app):
     from ilp_gallery.gui import GalleryBrowser
     b = GalleryBrowser(drawer={"key": "name", "title": "Clips"}, folded=("tree", "details"),
-                       remember="test.folded")
+                       items_title="Motion Clips", remember="test.folded")
     b.resize(1000, 600)
     b.show()
-    end = time.monotonic() + 3
-    while time.monotonic() < end and (b.split.sizes()[0] or b.side.sizes()[-1]):
-        app.processEvents()
-    assert b.split.sizes()[0] == 0                    # the tree
-    assert b.side.sizes()[-1] == 0                    # the details, under the drawer
-    assert b.side.sizes()[0] > 0 and b.split.sizes()[1] > 0
+    app.processEvents()
+    f = b.folding
+    assert f.folded() == ["tree", "details"]
+    assert not b.tree_pane.isVisible() and not b.details_pane.isVisible()
+    assert b.left_strip.isVisible() and b.right_strip.isVisible()     # their tabs on the edges
+    assert b.items_pane.tab.title() == "Motion Clips"
+    assert b.drawer_pane.tab.title() == "Clips: 0"
+    b.drawer_pane.tab.clicked.emit()                 # the arrow: the drawer folds too
+    assert f.isFolded("drawer") and not b.side.isVisible()   # nothing left open on that side
+    f._tabs["details"].clicked.emit()                # its folded tab opens it again
+    assert b.details_pane.isVisible() and b.side.isVisible()
+    state = b.uiState()
+    assert sorted(state["folded"]) == ["drawer", "tree"]
+    other = GalleryBrowser(drawer={"key": "name"}, remember="test.folded2")
+    other.setUiState(state)
+    assert sorted(other.folding.folded()) == ["drawer", "tree"]
+    other.setUiState({"folded": []})
+    assert other.folding.folded() == []
     with pytest.raises(ValueError):
         GalleryBrowser(folded=("log",))
-    restored = GalleryBrowser(folded=("tree",), remember="test.folded2")
-    restored.setUiState({"split": {"version": 1, "horizontal": {"categories": 150, "items": 500, "details": 200}}})
-    restored.resize(1000, 600)
-    restored.show()
-    for _ in range(20):
-        app.processEvents()
-    assert restored.split.sizes()[0] > 0              # restored sizes win
-    for w in (b, restored):
+    for w in (b, other):
         w.gallery._poll_timer.stop()
         w.close()
         w.deleteLater()
     app.processEvents()
-
 
 def test_a_second_toolbar_row(app):
     from ilp_gallery.gui import GalleryBrowser
@@ -254,7 +258,7 @@ def test_a_second_toolbar_row(app):
         app.processEvents()
     assert state["on"] and button.isChecked()
     lay = b.layout()
-    assert lay.indexOf(b.split) == lay.indexOf(b._row1) + 1     # under the top bar, over the panes
+    assert lay.indexOf(b._middle) == lay.indexOf(b._row1) + 1   # under the top bar, over the panes
     b.gallery._poll_timer.stop()
     b.deleteLater()
 
