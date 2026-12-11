@@ -31,6 +31,7 @@ from .filters import SOURCE, TAGS, TYPE, gallery_filters
 from .gallery import Gallery
 from .grid import TILE_MAX, TILE_MIN, Badges, GalleryGrid
 from .navigation import CategoryTree
+from .pageswitch import DEFAULT_COLORS, PageSwitch
 from .wheel import TileSizeWheel
 from .keys import PaneKeys
 from .panes import EdgeStrip, PaneFolding, TabbedPane
@@ -649,7 +650,8 @@ class GalleryWindow(oui.Window):
             standalone only (never in a host, where Ctrl+Q is the host's).
         browser: Keyword arguments for the ``GalleryBrowser``.
         page_key: The first page's key, for ``addPage`` windows.
-        page_title: The first page's name on the page switch (default ``title``).
+        page_title: The first page's name (default ``title``).
+        page_label, page_color: The first page's label and colour on a two-page switch.
     """
 
     #: the page shown changed: its key
@@ -669,6 +671,8 @@ class GalleryWindow(oui.Window):
         browser: dict | None = None,
         page_key: str = "main",
         page_title: str = "",
+        page_label: str | None = None,
+        page_color: str | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(title, package, embedded=embedded, docs_page=docs_page,
@@ -684,6 +688,8 @@ class GalleryWindow(oui.Window):
         self._title = title
         self._pages: list[tuple[str, str, GalleryBrowser]] = []    # (key, title, browser)
         self._window_titles: dict[str, str] = {}
+        self._labels: dict[str, str] = {}                       # on the page switch
+        self._colors: dict[str, str] = {}
         self._switches: dict[str, oui.ButtonGroup] = {}           # each page's own, in its toolbar
         self._page_commands: list[oui.Command] = []
         self._cycle_commands: list[oui.Command] = []
@@ -698,17 +704,26 @@ class GalleryWindow(oui.Window):
         self.export_button: oui.Button | None = None
         self.setFooter(self._footer)
 
-        self.browser = self.addPage(page_key, page_title or title, gallery, browser)
+        self.browser = self.addPage(page_key, page_title or title, gallery, browser,
+                                    label=page_label, color=page_color)
         self.gallery = self.browser.gallery
 
     # -- pages ---------------------------------------------------------------------
     def addPage(self, key: str, title: str, gallery: Gallery | None = None,
-                browser: dict | None = None, window_title: str | None = None) -> GalleryBrowser:
+                browser: dict | None = None, window_title: str | None = None,
+                label: str | None = None, color: str | None = None) -> GalleryBrowser:
         """Add a gallery to the window, shown when its page is picked. Returns its
         ``GalleryBrowser`` (its ``gallery`` is the API: sources, exporters, actions).
-        ``window_title``: the window's title while it shows (default "<title> - <page>")."""
+
+        ``window_title``: the window's title while it shows (default "<title> - <page>").
+        ``label`` and ``color``: its name and oui colour token on the page switch
+        (``PageSwitch``, with two pages: default the title in capitals, and
+        ``action.primary`` / ``severity.ok``)."""
         if any(k == key for k, _t, _b in self._pages):
             raise ValueError(f"A page called {key!r} is already in the window.")
+        self._labels[key] = label or title.upper()
+        if color:
+            self._colors[key] = color
         if gallery is None:
             gallery = Gallery(parent=self)
         page = GalleryBrowser(gallery, **(browser or {}))
@@ -747,9 +762,13 @@ class GalleryWindow(oui.Window):
         return self._stack.currentWidget().gallery
 
     @property
-    def page_switch(self) -> oui.ButtonGroup | None:
-        """The page switch in the toolbar of the page shown (None with one page)."""
+    def page_switch(self):
+        """The page switch in the toolbar of the page shown: a ``PageSwitch`` with two
+        pages, an oui ``ButtonGroup`` with more, None with one."""
         return self._switches.get(self.currentPage())
+
+    def _switch_index(self, switch) -> int:
+        return switch.index() if isinstance(switch, PageSwitch) else switch.checked()
 
     def setCurrentPage(self, key: str | int) -> None:
         """Show the page ``key`` (or its index)."""
@@ -757,9 +776,11 @@ class GalleryWindow(oui.Window):
         if not 0 <= i < len(self._pages) or i == self._stack.currentIndex():
             return
         self._stack.setCurrentIndex(i)
-        for group in self._switches.values():
-            if group.checked() != i:
-                group.setChecked(i)
+        for switch in self._switches.values():
+            if isinstance(switch, PageSwitch):
+                switch.setIndex(i, animate=switch is self._switches.get(self._pages[i][0]))
+            elif switch.checked() != i:
+                switch.setChecked(i)
         self._update_count()
         self._update_export()
         self._update_title()
@@ -791,15 +812,31 @@ class GalleryWindow(oui.Window):
         key = f"Ctrl+{n}" if n <= 9 else ""
         return (f"{title} ({key})" if key else title) + "\nCtrl+Tab: next gallery, Ctrl+Shift+Tab: back"
 
+    def _switch_tooltips(self) -> list[str]:
+        """A two-page switch's tooltip in each position: where you are, where a click goes."""
+        (_k0, t0, _b0), (_k1, t1, _b1) = self._pages
+        return [f"{t0}\nClick or Ctrl+Tab for {t1} (Ctrl+1, Ctrl+2)",
+                f"{t1}\nClick or Ctrl+Tab for {t0} (Ctrl+1, Ctrl+2)"]
+
     def _build_switches(self) -> None:
-        """The page switch: one exclusive oui button per page, first in each page's
-        toolbar (each page has its own; they show the same page)."""
-        for key, group in self._switches.items():
-            self.page(key).removeToolbarLeading(group)
-            group.deleteLater()
+        """The page switch, first in each page's toolbar (each page has its own; they
+        show the same page): a ``PageSwitch`` with two pages, a row of exclusive oui
+        buttons with more."""
+        for key, switch in self._switches.items():
+            self.page(key).removeToolbarLeading(switch)
+            switch.deleteLater()
         self._switches = {}
-        if len(self._pages) > 1:
-            current = max(0, self._stack.currentIndex())
+        current = max(0, self._stack.currentIndex())
+        if len(self._pages) == 2:
+            labels = [self._labels[k] for k, _t, _b in self._pages]
+            colors = [self._colors.get(k, d) for (k, _t, _b), d in zip(self._pages, DEFAULT_COLORS)]
+            for key, _title, page in self._pages:
+                switch = PageSwitch(labels, colors, self._switch_tooltips())
+                switch.setIndex(current, animate=False)
+                switch.indexChanged.connect(self.setCurrentPage)
+                page.addToolbarLeading(switch)
+                self._switches[key] = switch
+        elif len(self._pages) > 2:
             for key, _title, page in self._pages:
                 buttons = []
                 for n, (_k, t, _b) in enumerate(self._pages, 1):

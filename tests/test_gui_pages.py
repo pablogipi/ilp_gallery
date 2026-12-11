@@ -58,25 +58,28 @@ def test_pages_switch_and_footer_follows(app):
 
     assert win.pages() == ["global", "show"]
     assert win.gallery is win.page("global").gallery and win.browser is win.page("global")
-    assert win.page_switch is not None
-    # the switch is first in each page's toolbar, before the search
+    # two pages: a PageSwitch, first in each page's toolbar, before the search
+    from ilp_gallery.gui import PageSwitch
+    assert isinstance(win.page_switch, PageSwitch)
     for key in win.pages():
         page = win.page(key)
         assert page.top.itemAt(0).widget() is win._switches[key]
+    assert win.page_switch.labels() == ["GLOBAL LIBRARY", "SHOW ASSETS"]
     assert win.windowTitle() == "Megascans - Global Library"
-    tips = [b.toolTip() for b in win.page_switch.findChildren(oui.Button)]
-    assert tips[0].startswith("Global Library (Ctrl+1)") and "Ctrl+Tab" in tips[0]
-    assert tips[1].startswith("Show Assets (Ctrl+2)")
+    tip = win.page_switch.toolTip()
+    assert tip.startswith("Global Library") and "Ctrl+Tab for Show Assets" in tip
     assert win.count.text() == "3 items"
     assert win.export_button is not None                     # Ingest is the global page's
 
     seen = []
     win.pageChanged.connect(seen.append)
-    win.page_switch.setChecked(1)                            # click "Show Assets"
+    win.page_switch.flip()                                   # a click on the switch
     spin(app)
     assert win.currentPage() == "show" and seen == ["show"]
     assert win.windowTitle() == "Megascans - Show Assets"
-    assert win.page_switch is win._switches["show"] and win.page_switch.checked() == 1
+    assert win.page_switch is win._switches["show"] and win.page_switch.index() == 1
+    assert all(sw.index() == 1 for sw in win._switches.values())      # every page's in step
+    assert win.page_switch.toolTip().startswith("Show Assets")
     win.setPageWindowTitle("show", "Megascans - Show Assets (dev_cg)")
     assert win.windowTitle() == "Megascans - Show Assets (dev_cg)"
     assert win.currentGallery() is show.gallery
@@ -87,7 +90,7 @@ def test_pages_switch_and_footer_follows(app):
 
     win.setCurrentPage("global")
     spin(app)
-    assert win.page_switch.checked() == 0 and win.count.text() == "3 items"
+    assert win.page_switch.index() == 0 and win.count.text() == "3 items"
     assert win.export_button is not None
     # the hidden page's changes don't touch the footer
     show.gallery.set_query("s 1")
@@ -137,3 +140,39 @@ def test_page_shortcuts_and_file_menu(app):
     with pytest.raises(KeyError):
         win.page("nope")
     win.close()
+
+
+def test_three_pages_get_buttons_and_labels_can_be_given(app):
+    win = GalleryWindow(title="T", quit=False, page_label="MEGASCANS")
+    win.addPage("b", "Show Assets", label="SHOW", color="task.lighting")
+    from ilp_gallery.gui import PageSwitch
+    assert win.page_switch.labels() == ["MEGASCANS", "SHOW"]
+    assert win.page_switch._colors == ["action.primary", "task.lighting"]
+    win.addPage("c", "C")
+    assert isinstance(win.page_switch, oui.ButtonGroup)       # three: a row of buttons
+    tips = [b.toolTip() for b in win.page_switch.findChildren(oui.Button)]
+    assert tips[2].startswith("C (Ctrl+3)")
+
+
+def test_page_switch_on_its_own(app):
+    from PySide6.QtTest import QTest
+    from ilp_gallery.gui import PageSwitch
+
+    sw = PageSwitch(["MEGASCANS", "SHOW"], tooltips=["on Megascans", "on the show"])
+    got = []
+    sw.indexChanged.connect(got.append)
+    sw.show()
+    spin(app)
+    assert sw.index() == 0 and sw.toolTip() == "on Megascans"
+    QTest.mouseClick(sw, QtCore.Qt.MouseButton.LeftButton)
+    assert sw.index() == 1 and got == [1] and sw.toolTip() == "on the show"
+    sw.setFocus()
+    QTest.keyClick(sw, QtCore.Qt.Key.Key_Space)
+    assert sw.index() == 0 and got == [1, 0]
+    sw.setIndex(1)                                            # from code: no signal
+    assert got == [1, 0]
+    spin(app, lambda: sw._pos == 0.0, timeout=2)              # slides all the way
+    assert sw.sizeHint().height() == oui.theme(sw).px("density.control_small")
+    with pytest.raises(ValueError):
+        PageSwitch(["A", "B", "C"])
+    sw.close()
