@@ -294,8 +294,11 @@ def _albedo_fallback(data: dict, files: set[str]) -> str | None:
     return best[1] if best else None
 
 
+NOT_ASSET_JSONS = {"ingest.json"}   # written next to the asset's JSON by tools (a show's ingest)
+
+
 def _find_json(asset_dir: str, files: set[str]) -> str | None:
-    jsons = [f for f in files if f.lower().endswith(".json")]
+    jsons = [f for f in files if f.lower().endswith(".json") and f.lower() not in NOT_ASSET_JSONS]
     if not jsons:
         return None
     if len(jsons) == 1:
@@ -308,14 +311,18 @@ def _find_json(asset_dir: str, files: set[str]) -> str | None:
 
 
 # -- record building -------------------------------------------------------
-def asset_record(asset_dir: str, main_category: str) -> dict | None:
-    """Gallery record for one asset folder, or None if it isn't one."""
+def asset_record(asset_dir: str, main_category: str, json_name: str | None = None) -> dict | None:
+    """Gallery record for one asset folder, or None if it isn't one.
+
+    ``json_name``: the asset's Megascans JSON in the folder (``<id>.json``), when the
+    caller knows it; by default the folder's JSON is guessed.
+    """
     try:
         files = {e.name for e in os.scandir(asset_dir) if e.is_file()}
     except OSError as exc:
         log.warning("Can't list %s: %s", asset_dir, exc)
         return None
-    jname = _find_json(asset_dir, files)
+    jname = json_name if json_name in files else _find_json(asset_dir, files)
     if jname is None:
         return None
     jpath = os.path.join(asset_dir, jname)

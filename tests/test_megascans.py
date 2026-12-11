@@ -167,3 +167,14 @@ def test_records_carry_collections(root):
     d = make_asset(root, "surface", "Sandstone_a", ["rmlkx2p_Grid_360_thumb.jpg"], json_src=str(src))
     rec = megascans.asset_record(str(d), "surface")
     assert rec["metadata"]["collections"] == [["Desert Rocks"], ["Packs", "Sandstone"]]
+
+
+def test_a_shows_ingest_json_is_not_the_asset(root):
+    # a show's copy of an asset has its ingest.json next to <id>.json; a big one must not win
+    d = make_asset(root, "surface", "Chickpeas_rmlkx2p0", ["rmlkx2p_Preview.png"])
+    (d / "ingest.json").write_text(json.dumps({"id": "rmlkx2p0", "pad": "x" * 200_000}))
+    assert megascans.asset_record(str(d), "surface")["name"] == "Chickpeas"
+    # a known JSON name is used as given
+    shutil.copy(FIXTURE, d / "other.json")
+    rec = megascans.asset_record(str(d), "surface", json_name="rmlkx2p0.json")
+    assert rec["metadata"]["json"] == str(d / "rmlkx2p0.json")
