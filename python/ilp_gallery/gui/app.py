@@ -124,7 +124,7 @@ class GalleryApp(GalleryWindow):
         if query:
             g.set_query(query)
 
-    def _add_quit_menu(self) -> None:
+    def _build_file_menu(self) -> None:
         pass                                       # Quit goes at the end of the Gallery menu
 
     def apply_settings(self) -> None:

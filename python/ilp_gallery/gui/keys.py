@@ -148,7 +148,8 @@ class PaneKeys(QtCore.QObject):
                 return self.focus("gallery")    # nothing to open here: on to the gallery
             return False
         tab = key == QtCore.Qt.Key.Key_Tab and mods == QtCore.Qt.KeyboardModifier.NoModifier
-        backtab = key == QtCore.Qt.Key.Key_Backtab
+        backtab = (key == QtCore.Qt.Key.Key_Backtab           # Shift+Tab, not Ctrl+Shift+Tab (the window's)
+                   and not mods & QtCore.Qt.KeyboardModifier.ControlModifier)
         enter = key in _ENTER and mods in _PLAIN
         if name == "gallery" and key == QtCore.Qt.Key.Key_Space and mods in _PLAIN:
             enter = True                         # Space toggles in the drawer as Enter does

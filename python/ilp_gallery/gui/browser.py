@@ -99,7 +99,7 @@ class GalleryBrowser(QtWidgets.QWidget):
         list_extras: Callable[[GalleryItem, bool], list[str]] | None = None,
         unique_titles: bool = False,
         folded: Iterable[str] = (),
-        items_title: str | None = "Items",
+        items_title: str | None = None,
         remember: str = "ilp_gallery.browser",
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -207,12 +207,11 @@ class GalleryBrowser(QtWidgets.QWidget):
         if self.tree is not None:
             self.tree_pane = TabbedPane(self.tree, "Categories", "left")
             self.split.add(self.tree_pane, name="categories", collapsible=True)
-        if items_title:
-            self.items_pane = TabbedPane(self.views, items_title, foldable=False)
-            self.split.add(self.items_pane, name="items", stretch=1)
-        else:
-            self.items_pane = self.views
-            self.split.add(self.views, name="items", stretch=1)
+        # the tiles never fold, so their tab is only shown when named; the pane stays for
+        # the focus ring
+        self.items_pane = TabbedPane(self.views, items_title or "", foldable=False)
+        self.items_pane.tab.setVisible(bool(items_title))
+        self.split.add(self.items_pane, name="items", stretch=1)
         self.details_pane = TabbedPane(self.details, "Preview", "right")
         if self.drawer is not None:
             self.drawer_pane = TabbedPane(self.drawer, self.drawer.title, "right")
@@ -370,6 +369,16 @@ class GalleryBrowser(QtWidgets.QWidget):
         else:
             self._toolbar_extras.addWidget(widget)
         return widget
+
+    def addToolbarLeading(self, widget: QtWidgets.QWidget) -> QtWidgets.QWidget:
+        """Put a widget first in the top bar, before the search (a window's page switch).
+        Returns it."""
+        self.top.insertWidget(0, widget, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        return widget
+
+    def removeToolbarLeading(self, widget: QtWidgets.QWidget) -> None:
+        self.top.removeWidget(widget)
+        widget.hide()
 
     def _second_row(self) -> QtWidgets.QHBoxLayout:
         if self._row1 is None:
@@ -672,25 +681,15 @@ class GalleryWindow(oui.Window):
         if quit:
             self.quit_command = oui.Command("Quit", icon="UI_x", shortcut="Ctrl+Q", needs_rows=False,
                                             run=lambda items: self.close())
-            self._add_quit_menu()
         self._title = title
         self._pages: list[tuple[str, str, GalleryBrowser]] = []    # (key, title, browser)
+        self._window_titles: dict[str, str] = {}
+        self._switches: dict[str, oui.ButtonGroup] = {}           # each page's own, in its toolbar
         self._page_commands: list[oui.Command] = []
-        self.page_switch: oui.ButtonGroup | None = None
+        self._cycle_commands: list[oui.Command] = []
+        self._file_menu: QtWidgets.QMenu | None = None
         self._stack = QtWidgets.QStackedWidget()
-        body = QtWidgets.QWidget()
-        lay = QtWidgets.QVBoxLayout(body)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        self._switch_row = QtWidgets.QHBoxLayout()
-        pad = oui.theme(self).px("space.sm")
-        self._switch_row.setContentsMargins(pad, pad, pad, 0)
-        self._switch_bar = QtWidgets.QWidget()
-        self._switch_bar.setLayout(self._switch_row)
-        self._switch_bar.hide()                              # one page: no switch
-        lay.addWidget(self._switch_bar)
-        lay.addWidget(self._stack, 1)
-        self.setCentralWidget(body)
+        self.setCentralWidget(self._stack)
 
         self._footer = oui.Footer()
         self.count = oui.Label("", variant="secondary")
@@ -701,25 +700,27 @@ class GalleryWindow(oui.Window):
 
         self.browser = self.addPage(page_key, page_title or title, gallery, browser)
         self.gallery = self.browser.gallery
-        self._update_shortcuts()
 
     # -- pages ---------------------------------------------------------------------
     def addPage(self, key: str, title: str, gallery: Gallery | None = None,
-                browser: dict | None = None) -> GalleryBrowser:
+                browser: dict | None = None, window_title: str | None = None) -> GalleryBrowser:
         """Add a gallery to the window, shown when its page is picked. Returns its
-        ``GalleryBrowser`` (its ``gallery`` is the API: sources, exporters, actions)."""
+        ``GalleryBrowser`` (its ``gallery`` is the API: sources, exporters, actions).
+        ``window_title``: the window's title while it shows (default "<title> - <page>")."""
         if any(k == key for k, _t, _b in self._pages):
             raise ValueError(f"A page called {key!r} is already in the window.")
         if gallery is None:
             gallery = Gallery(parent=self)
-        page = GalleryBrowser(gallery, **({"items_title": title} | (browser or {})))   # the tiles' tab
+        page = GalleryBrowser(gallery, **(browser or {}))
         self._pages.append((key, title, page))
+        if window_title:
+            self._window_titles[key] = window_title
         self._stack.addWidget(page)
         rows = gallery.rows
         for signal in (rows.rowsChanged, rows.searchChanged, rows.filtersChanged):
             signal.connect(self._update_count)          # it reads the page shown, whichever changed
         gallery.commandsChanged.connect(self._update_export)
-        self._build_switch()
+        self._build_switches()
         if len(self._pages) == 1:
             self._update_count()
             self._update_export()
@@ -745,51 +746,108 @@ class GalleryWindow(oui.Window):
     def currentGallery(self) -> Gallery:
         return self._stack.currentWidget().gallery
 
+    @property
+    def page_switch(self) -> oui.ButtonGroup | None:
+        """The page switch in the toolbar of the page shown (None with one page)."""
+        return self._switches.get(self.currentPage())
+
     def setCurrentPage(self, key: str | int) -> None:
         """Show the page ``key`` (or its index)."""
         i = key if isinstance(key, int) else self.pages().index(key)
         if not 0 <= i < len(self._pages) or i == self._stack.currentIndex():
             return
         self._stack.setCurrentIndex(i)
-        if self.page_switch is not None and self.page_switch.checked() != i:
-            self.page_switch.setChecked(i)
+        for group in self._switches.values():
+            if group.checked() != i:
+                group.setChecked(i)
         self._update_count()
         self._update_export()
+        self._update_title()
         self._pages[i][2].setFocus()
         self.pageChanged.emit(self._pages[i][0])
 
-    def _build_switch(self) -> None:
-        """The page switch: one exclusive oui button per page, over the galleries."""
-        if self.page_switch is not None:
-            self._switch_row.removeWidget(self.page_switch)
-            self.page_switch.deleteLater()
-            self.page_switch = None
-        while self._switch_row.count():
-            self._switch_row.takeAt(0)
+    def nextPage(self, step: int = 1) -> None:
+        """Show the next page (``step=-1``: the one before), round the end."""
         if len(self._pages) > 1:
-            self.page_switch = oui.ButtonGroup(*(oui.Button(t) for _k, t, _b in self._pages), exclusive=True)
-            self.page_switch.setChecked(max(0, self._stack.currentIndex()))
-            self.page_switch.checkedChanged.connect(lambda i: self.setCurrentPage(i) if i >= 0 else None)
-            self._switch_row.addStretch(1)
-            self._switch_row.addWidget(self.page_switch)
-            self._switch_row.addStretch(1)
-        self._switch_bar.setVisible(len(self._pages) > 1)
+            self.setCurrentPage((self._stack.currentIndex() + step) % len(self._pages))
+
+    def setPageWindowTitle(self, key: str, text: str | None) -> None:
+        """The window's title while page ``key`` shows (None: "<title> - <page>")."""
+        if text:
+            self._window_titles[key] = text
+        else:
+            self._window_titles.pop(key, None)
+        self._update_title()
+
+    def _update_title(self) -> None:
+        if len(self._pages) < 2:
+            self.setWindowTitle(self._title)
+            return
+        key = self.currentPage()
+        page_title = dict((k, t) for k, t, _b in self._pages).get(key, "")
+        self.setWindowTitle(self._window_titles.get(key) or f"{self._title} - {page_title}")
+
+    def _page_tooltip(self, n: int, title: str) -> str:
+        key = f"Ctrl+{n}" if n <= 9 else ""
+        return (f"{title} ({key})" if key else title) + "\nCtrl+Tab: next gallery, Ctrl+Shift+Tab: back"
+
+    def _build_switches(self) -> None:
+        """The page switch: one exclusive oui button per page, first in each page's
+        toolbar (each page has its own; they show the same page)."""
+        for key, group in self._switches.items():
+            self.page(key).removeToolbarLeading(group)
+            group.deleteLater()
+        self._switches = {}
+        if len(self._pages) > 1:
+            current = max(0, self._stack.currentIndex())
+            for key, _title, page in self._pages:
+                buttons = []
+                for n, (_k, t, _b) in enumerate(self._pages, 1):
+                    button = oui.Button(t, size="sm")
+                    button.setToolTip(self._page_tooltip(n, t))
+                    buttons.append(button)
+                group = oui.ButtonGroup(*buttons, exclusive=True)
+                group.setChecked(current)
+                group.checkedChanged.connect(lambda i: self.setCurrentPage(i) if i >= 0 else None)
+                page.addToolbarLeading(group)
+                self._switches[key] = group
         self._update_shortcuts()
+        self._update_title()
 
     def _update_shortcuts(self) -> None:
-        """Ctrl+1, Ctrl+2, ... pick the pages (with two pages or more), and Quit."""
-        if not hasattr(self, "_page_commands"):
-            return
+        """Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+1, Ctrl+2... pick the pages (with two
+        pages or more), in the File menu too; and Quit."""
+        pages = len(self._pages) > 1
         self._page_commands = [
-            oui.Command(f"Show {t}", shortcut=f"Ctrl+{n}", needs_rows=False,
+            oui.Command(t, shortcut=f"Ctrl+{n}", needs_rows=False,
+                        tooltip=f"Show the {t} gallery.",
+                        checked=lambda _items, k=k: self.currentPage() == k,
                         run=lambda _items, k=k: self.setCurrentPage(k))
             for n, (k, t, _b) in enumerate(self._pages[:9], 1)
-        ] if len(self._pages) > 1 else []
-        self.setShortcuts(([self.quit_command] if self.quit_command else []) + self._page_commands)
+        ] if pages else []
+        self._cycle_commands = [
+            oui.Command("Next Gallery", shortcut="Ctrl+Tab", needs_rows=False,
+                        run=lambda _items: self.nextPage(1)),
+            oui.Command("Previous Gallery", shortcut="Ctrl+Shift+Tab", needs_rows=False,
+                        run=lambda _items: self.nextPage(-1)),
+        ] if pages else []
+        quit_ = [self.quit_command] if self.quit_command else []
+        self.setShortcuts(quit_ + self._page_commands + self._cycle_commands)
+        self._build_file_menu()
 
-    def _add_quit_menu(self) -> None:
-        """Where Quit shows: a File menu (a subclass with a menu of its own puts it there)."""
-        self.addMenu("&File", commands=[self.quit_command])
+    def _build_file_menu(self) -> None:
+        """File: the galleries (with two pages or more), then Quit (standalone)."""
+        if self._file_menu is not None:
+            self.menuBar().removeAction(self._file_menu.menuAction())
+            self._file_menu.deleteLater()
+            self._file_menu = None
+        commands: list = []
+        if self._page_commands:
+            commands.append(oui.Section([*self._page_commands, *self._cycle_commands]))
+        if self.quit_command:
+            commands.append(oui.Section([self.quit_command]))
+        if commands:
+            self._file_menu = self.addMenu("&File", commands=commands)
 
     def _update_count(self, *args) -> None:
         if not self._pages:
