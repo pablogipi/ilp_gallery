@@ -6,23 +6,27 @@ actions do.
 
 ## The window
 
-From left to right:
+![A gallery window with its parts numbered](../media/gallery-window.png)
 
-- **Categories**: the category tree. **All** shows everything. The groups at the top
-  (Favourites, the drawer's own group such as Ingest List) come before the categories, and the
-  number beside each is how many items it holds for the search typed.
-- **The gallery**: the items as tiles, under the tool's name.
-- **The drawer** (in tools that have one): the items collected for its action, with a tick for
-  each one it will use.
-- **Preview**: the item picked, with its details.
+1. **Categories**: the category tree. **All** shows everything. The groups at the top
+   (the drawer's own group, Favourites) come before the categories, and the number beside each
+   is how many items it holds for the search typed.
+2. **Search**: see [Find an item](#find-an-item).
+3. **Filters**.
+4. **The gallery**: the items as tiles, under the tool's name.
+5. **Tile size**: see [Tiles](#tiles).
+6. **The drawer** (in tools that have one): the items collected for its action, with a tick for
+   each one it will use.
+7. **Preview**: the item picked, with its details.
+8. **Log**: every message the window has shown; click it to open it.
+9. **The tool's main action**, on the items picked.
 
 Each pane has its title on a small tab. The arrow on the tab folds the pane away to its edge,
 where its tab stands on its side; click that tab to open the pane again. A double-click on an
 open tab folds it too. Hold a drag over a folded drawer's tab and it opens, so you can drop
 into it.
 
-**Log**, at the foot, keeps every message the window has shown; click it to open it. The
-tool's main action is the button at the bottom right.
+![Categories (1) and Preview (2) folded to the window's edges](../media/folded-panes.png)
 
 The window keeps how you left it: the search, the category, the tile size, which panes are
 folded and the drawer. Inside Houdini that's saved with the scene; on its own, for you.
@@ -45,6 +49,8 @@ folded and the drawer. Inside Houdini that's saved with the scene; on its own, f
 - A **ring** round a tile says it's in the drawer: **blue** when it will be used, **amber**
   when its tick is off.
 
+![Tiles: two in the drawer (blue rings), one in it unticked (amber), a favourite (star)](../media/tiles-rings.png)
+
 Hover over a movie's tile to scrub through it.
 
 ## The drawer
@@ -63,11 +69,15 @@ as **Ingest Asset (3)** or **Apply (2)**, runs it on the ticked ones).
 
 Click an entry to see it in the gallery and the preview.
 
+![The drawer: two entries ticked, one not; its button runs the action on the two](../media/drawer.png)
+
 ## Preview
 
 The picked item, large, with its details. Some items have more pictures: the arrows under it
 step through them, and buttons such as **Renders** and **Maps** switch between groups.
 Double-click the preview to open the item in the viewer (RV); drag it out as you would a tile.
+
+![The preview](../media/preview.png)
 
 ## Use an item
 
@@ -80,6 +90,8 @@ Double-click the preview to open the item in the viewer (RV); drag it out as you
 When an action is done, a message says so over the top of the window for a few seconds: green
 when it went well, amber when some items failed, red when none did. Hover over it to keep it,
 click it to close it. The Log keeps them all, with the details of anything that failed.
+
+![The message once an action went well](../media/message.png)
 
 ## Keys
 

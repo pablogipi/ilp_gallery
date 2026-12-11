@@ -301,6 +301,7 @@ class Drawer(QtWidgets.QWidget):
         enabled entries; None for no button."""
         if self.run_button is not None:
             self.buttons.removeWidget(self.run_button)
+            self.run_button.hide()                 # out of the layout it'd sit over the drawer till deleted
             self.run_button.deleteLater()
             self.run_button = None
         self._run_command = command

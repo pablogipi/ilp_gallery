@@ -207,6 +207,8 @@ Settings are stored per user with QSettings (`~/.config/ILPvfx/ILPGallery.conf`)
 
 The package's docs are in `docs/`, read with ilp_docs: `ilp-docs ilp_gallery`, or Help > Documentation (F1) in any gallery window. Artists' guide: [docs/user-guide/gallery-window.md](docs/user-guide/gallery-window.md). A tool built on the gallery gives its own page with `GalleryWindow(package="my_tool", docs_page="user-guide/my-tool")` and links to the shared guide with `ilp-docs:ilp_gallery/user-guide/gallery-window`.
 
+The guide's pictures (`docs/media/`) are made by `python tools/docs_media.py` from the demo library; a tool makes its own from its real data with `ilp_gallery.gui.docshots` (numbered callouts on the window's parts, crops of one pane).
+
 ## API (data sources, export callbacks, drag handlers)
 
 See **[docs/reference/api.md](docs/reference/api.md)**. In short:
