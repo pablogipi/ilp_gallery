@@ -131,6 +131,7 @@ class Gallery(QtCore.QObject):
         self._actions: list[oui.Command] = []
         self._keyed: list[oui.Command] = []      # actions made with a shortcut
         self._default_action: oui.Command | None = None
+        self.drawer_toggle: oui.Command | None = None   # a browser with a drawer sets it
         self._drag_handlers: list[DragHandler] = []
         self._host: str | None = None
         self._media_cache = None
@@ -165,7 +166,7 @@ class Gallery(QtCore.QObject):
             done=lambda items, rebuilt: [self.reload_source(s) for s in rebuilt or ()],
         )
         self._activate = oui.Command(
-            lambda items: self._activate_title(),
+            lambda items: self._activate_title(items),
             run=lambda items: self._activate_run(items),
             enabled=lambda items: self._activate_enabled(items),
         )
@@ -879,12 +880,16 @@ class Gallery(QtCore.QObject):
         return list(self._actions)
 
     def activate_command(self) -> oui.Command | None:
-        """What double-click and Enter run: the default action, else View when a view
-        command is set, else the default exporter."""
+        """What a double-click runs: the default action, else View when a view command is
+        set, else, in a gallery with a drawer, putting the items in it or taking them out
+        (``drawer_toggle``), else the default exporter. With a drawer a double-click never
+        exports: that's the drawer's button, so nothing goes by mistake."""
         if self._default_action is not None:
             return self._default_action
         if self.viewer:
             return self.view_command()
+        if self.drawer_toggle is not None:
+            return self.drawer_toggle
         return self.export_command()
 
     def activate(self) -> oui.Command:
@@ -893,9 +898,9 @@ class Gallery(QtCore.QObject):
         can't be changed once the view is built."""
         return self._activate
 
-    def _activate_title(self) -> str:
+    def _activate_title(self, items=()) -> str:
         cmd = self.activate_command()
-        return cmd.state([]).title if cmd is not None else "Open"
+        return cmd.state(list(items)).title if cmd is not None else "Open"
 
     def _activate_enabled(self, items) -> bool | oui.Off:
         cmd = self.activate_command()

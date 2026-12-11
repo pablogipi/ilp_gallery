@@ -180,12 +180,19 @@ class GalleryBrowser(QtWidgets.QWidget):
             self.details.addHeaderWidget(self.favourite_button)
         self.tree = CategoryTree(self.gallery) if tree else None
         self.drawer: Drawer | None = None
+        self.drawer_toggle: oui.Command | None = None
         if drawer:
             self.drawer = Drawer(self.gallery, **({"label": self.title_of} | (drawer if isinstance(drawer, dict) else {})))
             self._add_to_drawer = self.gallery.add_action(
                 "Add to drawer", self.drawer.addItems, icon="UI_plus", shortcut="Ctrl+Shift+A",
                 enabled=lambda items: any(not self.drawer.contains(it) for it in items)
                 or oui.Off(f"Already in the {self.drawer.title.lower()}"))
+            where = self.drawer.title.lower()
+            self.drawer_toggle = oui.Command(
+                lambda items: (f"Take out of the {where}" if items and all(map(self.drawer.contains, items))
+                               else f"Add to the {where}"),
+                run=lambda items: self.toggle_in_drawer(list(items)))
+            self.gallery.drawer_toggle = self.drawer_toggle      # double-click: in or out of it
             self.drawer.showRequested.connect(self.show_item)
             self.drawer.currentChanged.connect(self._drawer_current)
             self.gallery.commandsChanged.connect(self._drawer_run)
@@ -403,6 +410,22 @@ class GalleryBrowser(QtWidgets.QWidget):
         self.toolbar.setCommands([*self.toolbar.commands(), command])
 
     # --- names ---------------------------------------------------------------
+    def toggle_in_drawer(self, items: list[GalleryItem]) -> None:
+        """``items`` into the drawer, or out of it when they're all in already (Enter, Space
+        and a double-click in the gallery); says which in the Log."""
+        if self.drawer is None or not items:
+            return
+        names = (", ".join(self.title_of(it) for it in items[:5]) + ("…" if len(items) > 5 else ""))
+        where = self.drawer.title.lower()
+        missing = [it for it in items if not self.drawer.contains(it)]
+        if missing:
+            self.drawer.addItems(missing)
+            names = (", ".join(self.title_of(it) for it in missing[:5]) + ("…" if len(missing) > 5 else ""))
+            self.gallery.logMessage.emit(f"Added to the {where}: {names}")
+        else:
+            self.drawer.removeKeys(k for k in (self.drawer._key_of(it) for it in items) if k)
+            self.gallery.logMessage.emit(f"Taken out of the {where}: {names}")
+
     def title_of(self, item: GalleryItem) -> str:
         """What ``item`` is called on its tile, its list row and in the drawer: the
         ``title``, with ``list_extras`` after it when ``unique_titles`` and another

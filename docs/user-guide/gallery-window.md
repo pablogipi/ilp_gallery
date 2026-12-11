@@ -58,9 +58,10 @@ Hover over a movie's tile to scrub through it.
 Collect items in the drawer, then run the tool's action on them all at once (its button, such
 as **Ingest Asset (3)** or **Apply (2)**, runs it on the ticked ones).
 
-- **Add**: drag tiles onto it, press Enter or Space in the gallery, or choose **Add to drawer**
+- **Add**: drag tiles onto it, press Enter or Space in the gallery, double-click a tile (in
+  tools without a viewer), or choose **Add to drawer**
   (Ctrl+Shift+A) on a tile's right-click menu.
-- **Take out**: Enter or Space again on items that are in it, Delete or Backspace in the
+- **Take out**: Enter, Space or a double-click again on items that are in it, Delete or Backspace in the
   drawer, or **Remove**. **Clear** empties it.
 - **Untick** an entry to keep it in the drawer without using it.
 - **Reorder** with Alt+Up and Alt+Down.
@@ -73,15 +74,18 @@ Click an entry to see it in the gallery and the preview.
 
 ## Preview
 
-The picked item, large, with its details. Some items have more pictures: the arrows under it
-step through them, and buttons such as **Renders** and **Maps** switch between groups.
+The picked item, large, with its details. Some items have more pictures: buttons such as **Renders** and
+**Maps** under it switch between groups, and the dropdown beside them picks a picture in the
+group (it's there when the group has more than one).
 Double-click the preview to open the item in the viewer (RV); drag it out as you would a tile.
 
 ![The preview](../media/preview.png)
 
 ## Use an item
 
-- **Double-click** a tile: opens it in the viewer (RV), when it has something to view.
+- **Double-click** a tile: opens it in the viewer (RV), when the tool has one; in a tool with a
+  drawer and no viewer, puts it in the drawer or takes it out, like Enter. A double-click never
+  runs the drawer's action: that's its button, so nothing goes by mistake.
 - **Right-click**: everything you can do with the items picked, the tool's actions first.
 - **The button at the bottom right**: the tool's main action on the items picked.
 - **Drag** tiles (or the preview) into Houdini, Maya or Nuke: what they make there is up to

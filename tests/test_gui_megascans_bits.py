@@ -88,21 +88,33 @@ def test_details_pane_steps_through_groups(app, images):
     assert pane.images_bar.isVisibleTo(pane)
     assert pane.imageGroups() == ["Renders", "Maps"]
     assert pane.imageGroup() == "Renders" and pane.imageCount("Renders") == 3
-    assert pane.image_label.text() == "Render · 1 of 3"
     assert pane.image_groups_bar is not None and pane.image_groups_bar.checked() == 0
 
-    pane.next_image.click()
-    assert pane.image_label.text() == "Clay · 2 of 3"
+    def menu():                                          # the dropdown: its images, the ticked one
+        acts = pane.image_menu.actions()
+        return [a.text() for a in acts], [a.text() for a in acts if a.isChecked()]
+
+    assert pane.image_button.isVisibleTo(pane) and pane.image_button.text() == "Render"
+    assert menu() == (["Render", "Clay", "Tiled"], ["Render"])
+    pane.image_menu.actions()[1].trigger()               # Clay, from the dropdown
+    assert pane.imageIndex() == 1 and pane.image_button.text() == "Clay"
+    assert menu()[1] == ["Clay"]
     pane.showImage(-1)                                   # wraps round
-    assert pane.image_label.text() == "Tiled · 3 of 3"
+    assert pane.image_button.text() == "Tiled"
 
     pane.image_groups_bar.setChecked(1)                  # the Maps button
     spin(app)
     assert pane.imageGroup() == "Maps"
-    assert pane.image_label.text() == "Albedo · 1 of 2"
+    assert pane.image_button.text() == "Albedo" and menu() == (["Albedo", "Normal"], ["Albedo"])
 
     pane.setItem(GalleryItem.from_dict(asset(images)))   # the same item again: stays on Maps
     assert pane.imageGroup() == "Maps"
+
+    lone = make_record(images["render"], id="lone", thumbnail=images["render"],
+                       image_label="Render", image_group="Renders",
+                       images=[{"path": images["albedo"], "label": "Albedo", "group": "Maps"}])
+    pane.setItem(GalleryItem.from_dict(lone))            # one image in each group: no dropdown
+    assert pane.images_bar.isVisibleTo(pane) and not pane.image_button.isVisibleTo(pane)
 
     one = make_record(images["render"], id="plain", thumbnail=images["render"])
     pane.setItem(GalleryItem.from_dict(one))

@@ -173,7 +173,7 @@ class DetailsPane(QtWidgets.QWidget):
         self.preview.installEventFilter(self)
         lay.addWidget(self.preview)
 
-        # more images: a button per group, then arrows round the current one's label
+        # more images: a button per group, then a dropdown of the current group's images
         self._images: list[Image] = []
         self._image_group = ""
         self._image_index = 0
@@ -183,16 +183,11 @@ class DetailsPane(QtWidgets.QWidget):
         self.image_groups_bar: oui.ButtonGroup | None = None
         self._groups_at = bar
         bar.addStretch(1)
-        self.previous_image = oui.Button("", icon="UI_chevron_left", variant="ghost", size="sm",
-                                         tooltip="Previous image")
-        self.image_label = oui.Label("", variant="secondary")
-        self.next_image = oui.Button("", icon="UI_chevron_right", variant="ghost", size="sm",
-                                     tooltip="Next image")
-        self.previous_image.clicked.connect(lambda: self.showImage(self._image_index - 1))
-        self.next_image.clicked.connect(lambda: self.showImage(self._image_index + 1))
-        bar.addWidget(self.previous_image)
-        bar.addWidget(self.image_label)
-        bar.addWidget(self.next_image)
+        self.image_menu = QtWidgets.QMenu(self)
+        self.image_button = oui.Button("", size="sm",
+                                       tooltip="Which image the preview shows")
+        self.image_button.setMenu(self.image_menu)
+        bar.addWidget(self.image_button)
         lay.addWidget(self.images_bar)
 
         head = QtWidgets.QVBoxLayout()
@@ -341,16 +336,22 @@ class DetailsPane(QtWidgets.QWidget):
         self._update_image_label()
 
     def _update_image_label(self) -> None:
+        """The dropdown: the current group's images, the one shown ticked; hidden for one."""
         images = [im for im in self._images if im[2] == self._image_group]
+        self.image_menu.clear()
+        self.image_button.setVisible(len(images) > 1)
         if not images:
-            self.image_label.setText("")
+            self.image_button.setText("")
             return
-        label = images[self._image_index][1]
-        count = f"{self._image_index + 1} of {len(images)}"
-        self.image_label.setText(f"{label} · {count}" if label else count)
-        many = len(images) > 1
-        self.previous_image.setEnabled(many)
-        self.next_image.setEnabled(many)
+        names = [label or f"Image {n}" for n, (_p, label, _g) in enumerate(images, 1)]
+        picked = QtGui.QActionGroup(self.image_menu)
+        for n, name in enumerate(names):
+            act = self.image_menu.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(n == self._image_index)
+            picked.addAction(act)
+            act.triggered.connect(lambda _on=False, n=n: self.showImage(n))
+        self.image_button.setText(names[self._image_index])
 
     def _set_images(self, item: GalleryItem | None) -> None:
         self._images = item_images(item)

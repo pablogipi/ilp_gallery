@@ -197,19 +197,7 @@ class PaneKeys(QtCore.QObject):
         """Enter / Space in the gallery: the selection into the drawer, or out of it when
         it's all in already."""
         b = self.browser
-        selected = b.gallery.selected_items()
-        if not selected:
-            return
-        names = lambda items: (", ".join(b.title_of(it) for it in items[:5])  # noqa: E731
-                               + ("…" if len(items) > 5 else ""))
-        missing = [it for it in selected if not b.drawer.contains(it)]
-        where = b.drawer.title.lower()
-        if missing:
-            b.drawer.addItems(missing)
-            b.gallery.logMessage.emit(f"Added to the {where}: {names(missing)}")
-        else:
-            b.drawer.removeKeys(k for k in (b.drawer._key_of(it) for it in selected) if k)
-            b.gallery.logMessage.emit(f"Taken out of the {where}: {names(selected)}")
+        b.toggle_in_drawer(b.gallery.selected_items())
 
     def _remove_selected(self, view: QtWidgets.QWidget) -> bool:
         """Delete / Backspace in the drawer: out with the selected entries; the focus stays,

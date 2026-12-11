@@ -357,3 +357,29 @@ def _commands(menu):
     for entry in menu:
         out += _commands(entry.commands) if isinstance(entry, oui.Section) else [entry]
     return out
+
+
+def test_double_click_with_a_drawer_toggles_it_not_exports(app, tmp_path):
+    """A gallery with a drawer and no viewer: a double-click puts the items in the drawer or
+    takes them out, as Enter and Space do; it never runs the exporter (Ingest by mistake)."""
+    from ilp_gallery.core import make_record
+    from ilp_gallery.gui import GalleryBrowser
+    b = GalleryBrowser(drawer={"key": "id", "title": "Ingest List"})
+    g = b.gallery
+    ran = []
+    g.register_exporter(lambda item: ran.append(item.id), label="Ingest", default=True, threaded=False)
+    p = str(tmp_path / "a.png")
+    QtGui.QImage(8, 8, QtGui.QImage.Format.Format_RGB32).save(p)
+    g.set_items([make_record(p, id=i, name=i.upper(), thumbnail=p) for i in ("a", "b")])
+    app.processEvents()
+    a, bb = g.library.get("a"), g.library.get("b")
+    assert g.activate_command() is b.drawer_toggle
+    assert g.activate().state([a]).title == "Add to the ingest list"
+    g.activate().trigger([a])
+    assert b.drawer.keys() == ["a"] and not ran
+    assert g.activate().state([a]).title == "Take out of the ingest list"
+    g.activate().trigger([a, bb])                           # not all in: in they go
+    assert b.drawer.keys() == ["a", "b"]
+    g.activate().trigger([a, bb])                           # all in: out
+    assert b.drawer.keys() == [] and not ran
+    g._poll_timer.stop()
