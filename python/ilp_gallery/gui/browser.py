@@ -617,6 +617,16 @@ class GalleryWindow(oui.Window):
     """An oui Window around a ``GalleryBrowser``: the default exporter's button and the
     item count in its footer.
 
+    A window can hold more galleries, as pages (``addPage``): a switch at the top picks
+    the one shown (Ctrl+1, Ctrl+2, ...), and the footer follows it. Each page is a full
+    gallery with its own sources, search, panes, drawer and state. ``gallery`` and
+    ``browser`` stay the first page's::
+
+        window = GalleryWindow(title="Megascans", page_title="Global Library")
+        show = window.addPage("show", "Show Assets", browser={"drawer": False})
+        show.gallery.add_source(ShowAssetsSource())
+        window.setCurrentPage("show")
+
     Args:
         gallery: The Gallery shown; a new, empty one if None.
         title: The window's title.
@@ -629,7 +639,12 @@ class GalleryWindow(oui.Window):
         quit: A Quit command (Ctrl+Q, in a File menu) that closes the window: None for
             standalone only (never in a host, where Ctrl+Q is the host's).
         browser: Keyword arguments for the ``GalleryBrowser``.
+        page_key: The first page's key, for ``addPage`` windows.
+        page_title: The first page's name on the page switch (default ``title``).
     """
+
+    #: the page shown changed: its key
+    pageChanged = QtCore.Signal(str)
 
     def __init__(
         self,
@@ -643,6 +658,8 @@ class GalleryWindow(oui.Window):
         docs_anchor: str = "",
         quit: bool | None = None,
         browser: dict | None = None,
+        page_key: str = "main",
+        page_title: str = "",
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(title, package, embedded=embedded, docs_page=docs_page,
@@ -655,13 +672,25 @@ class GalleryWindow(oui.Window):
         if quit:
             self.quit_command = oui.Command("Quit", icon="UI_x", shortcut="Ctrl+Q", needs_rows=False,
                                             run=lambda items: self.close())
-            self.setShortcuts([self.quit_command])
             self._add_quit_menu()
-        if gallery is None:
-            gallery = Gallery(parent=self)
-        self.gallery = gallery
-        self.browser = GalleryBrowser(gallery, **({"items_title": title} | (browser or {})))   # the tiles' tab
-        self.setCentralWidget(self.browser)
+        self._title = title
+        self._pages: list[tuple[str, str, GalleryBrowser]] = []    # (key, title, browser)
+        self._page_commands: list[oui.Command] = []
+        self.page_switch: oui.ButtonGroup | None = None
+        self._stack = QtWidgets.QStackedWidget()
+        body = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self._switch_row = QtWidgets.QHBoxLayout()
+        pad = oui.theme(self).px("space.sm")
+        self._switch_row.setContentsMargins(pad, pad, pad, 0)
+        self._switch_bar = QtWidgets.QWidget()
+        self._switch_bar.setLayout(self._switch_row)
+        self._switch_bar.hide()                              # one page: no switch
+        lay.addWidget(self._switch_bar)
+        lay.addWidget(self._stack, 1)
+        self.setCentralWidget(body)
 
         self._footer = oui.Footer()
         self.count = oui.Label("", variant="secondary")
@@ -670,19 +699,102 @@ class GalleryWindow(oui.Window):
         self.export_button: oui.Button | None = None
         self.setFooter(self._footer)
 
+        self.browser = self.addPage(page_key, page_title or title, gallery, browser)
+        self.gallery = self.browser.gallery
+        self._update_shortcuts()
+
+    # -- pages ---------------------------------------------------------------------
+    def addPage(self, key: str, title: str, gallery: Gallery | None = None,
+                browser: dict | None = None) -> GalleryBrowser:
+        """Add a gallery to the window, shown when its page is picked. Returns its
+        ``GalleryBrowser`` (its ``gallery`` is the API: sources, exporters, actions)."""
+        if any(k == key for k, _t, _b in self._pages):
+            raise ValueError(f"A page called {key!r} is already in the window.")
+        if gallery is None:
+            gallery = Gallery(parent=self)
+        page = GalleryBrowser(gallery, **({"items_title": title} | (browser or {})))   # the tiles' tab
+        self._pages.append((key, title, page))
+        self._stack.addWidget(page)
         rows = gallery.rows
         for signal in (rows.rowsChanged, rows.searchChanged, rows.filtersChanged):
-            signal.connect(self._update_count)
+            signal.connect(self._update_count)          # it reads the page shown, whichever changed
         gallery.commandsChanged.connect(self._update_export)
+        self._build_switch()
+        if len(self._pages) == 1:
+            self._update_count()
+            self._update_export()
+        return page
+
+    def pages(self) -> list[str]:
+        """The pages' keys, in order."""
+        return [k for k, _t, _b in self._pages]
+
+    def page(self, key: str) -> GalleryBrowser:
+        for k, _t, b in self._pages:
+            if k == key:
+                return b
+        raise KeyError(key)
+
+    def currentPage(self) -> str:
+        i = self._stack.currentIndex()
+        return self._pages[i][0] if 0 <= i < len(self._pages) else ""
+
+    def currentBrowser(self) -> GalleryBrowser:
+        return self._stack.currentWidget()
+
+    def currentGallery(self) -> Gallery:
+        return self._stack.currentWidget().gallery
+
+    def setCurrentPage(self, key: str | int) -> None:
+        """Show the page ``key`` (or its index)."""
+        i = key if isinstance(key, int) else self.pages().index(key)
+        if not 0 <= i < len(self._pages) or i == self._stack.currentIndex():
+            return
+        self._stack.setCurrentIndex(i)
+        if self.page_switch is not None and self.page_switch.checked() != i:
+            self.page_switch.setChecked(i)
         self._update_count()
         self._update_export()
+        self._pages[i][2].setFocus()
+        self.pageChanged.emit(self._pages[i][0])
+
+    def _build_switch(self) -> None:
+        """The page switch: one exclusive oui button per page, over the galleries."""
+        if self.page_switch is not None:
+            self._switch_row.removeWidget(self.page_switch)
+            self.page_switch.deleteLater()
+            self.page_switch = None
+        while self._switch_row.count():
+            self._switch_row.takeAt(0)
+        if len(self._pages) > 1:
+            self.page_switch = oui.ButtonGroup(*(oui.Button(t) for _k, t, _b in self._pages), exclusive=True)
+            self.page_switch.setChecked(max(0, self._stack.currentIndex()))
+            self.page_switch.checkedChanged.connect(lambda i: self.setCurrentPage(i) if i >= 0 else None)
+            self._switch_row.addStretch(1)
+            self._switch_row.addWidget(self.page_switch)
+            self._switch_row.addStretch(1)
+        self._switch_bar.setVisible(len(self._pages) > 1)
+        self._update_shortcuts()
+
+    def _update_shortcuts(self) -> None:
+        """Ctrl+1, Ctrl+2, ... pick the pages (with two pages or more), and Quit."""
+        if not hasattr(self, "_page_commands"):
+            return
+        self._page_commands = [
+            oui.Command(f"Show {t}", shortcut=f"Ctrl+{n}", needs_rows=False,
+                        run=lambda _items, k=k: self.setCurrentPage(k))
+            for n, (k, t, _b) in enumerate(self._pages[:9], 1)
+        ] if len(self._pages) > 1 else []
+        self.setShortcuts(([self.quit_command] if self.quit_command else []) + self._page_commands)
 
     def _add_quit_menu(self) -> None:
         """Where Quit shows: a File menu (a subclass with a menu of its own puts it there)."""
         self.addMenu("&File", commands=[self.quit_command])
 
     def _update_count(self, *args) -> None:
-        rows = self.gallery.rows
+        if not self._pages:
+            return
+        rows = self.currentGallery().rows
         total = len(rows.rows())
         shown = rows.shownCount()
         if shown == total:
@@ -692,15 +804,19 @@ class GalleryWindow(oui.Window):
 
     def _update_export(self) -> None:
         """The footer's button is the default exporter's Command."""
-        command = self.gallery.export_command()
+        if not self._pages:
+            return
+        gallery = self.currentGallery()
+        command = gallery.export_command()
         if self.export_button is not None and getattr(self.export_button, "_ilp_command", None) is command:
             return
         if self.export_button is not None:
             self._footer.row.removeWidget(self.export_button)
+            self.export_button.hide()                   # gone now, not at the next deferred delete
             self.export_button.deleteLater()
             self.export_button = None
         if command is not None:
-            button = oui.Button(command, variant="primary", rows=self.gallery.rows)
+            button = oui.Button(command, variant="primary", rows=gallery.rows)
             button._ilp_command = command
             self._footer.row.addWidget(button)
             self.export_button = button

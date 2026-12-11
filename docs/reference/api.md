@@ -452,6 +452,14 @@ app.exec()
 
 `GalleryBrowser(gallery, filters=, media=, badges=, tile_width=, title=, tree=, favourites=, drawer=, details=)` is the body; `GalleryWindow` puts it in an `oui.Window` with the item count and the default exporter's button in the footer; `show_gallery()` opens one.
 
+**Pages.** A window can hold several galleries: `addPage(key, title, gallery=None, browser=None)` adds one and returns its `GalleryBrowser`. With two pages or more, a switch at the top (an exclusive oui `ButtonGroup`) picks the one shown, as do Ctrl+1, Ctrl+2…; the footer's count and button follow it. Each page is a full gallery with its own sources, search, panes, drawer and state (`bind_state` each browser with its own key). `window.gallery` and `window.browser` stay the first page's (`page_key=`, `page_title=` name it); `pages()`, `page(key)`, `currentPage()`, `currentBrowser()`, `currentGallery()`, `setCurrentPage(key)`, signal `pageChanged(key)`.
+
+```python
+window = GalleryWindow(title="Megascans", page_key="global", page_title="Global Library")
+show = window.addPage("show", "Show Assets")
+show.gallery.add_source(ShowAssetsSource())
+```
+
 - **Toolbar:** oui's search and Filters (Type, Source, Tags; `gallery_filters(extra=[...])` adds a tool's own), Reload, Rescan, grid/list toggle (Ctrl+L), and the tile-size wheel. `addToolbarLabel(text)`, `addToolbarWidget(w)`, `addToolbarCommand(cmd)` add a tool's own.
 - **Category tree:** All, pinned groups, Collections, categories, with counts for the search text. Picking a node is an ordinary oui filter: it shows in the Filters count, and Clear all goes back to All.
 - **GalleryGrid:** oui's Grid plus a tile width (90–420 px, Ctrl+scroll, the wheel), badges over the tile's corner, drag out, and made posters and filmstrips for movies, GIFs, EXRs and source thumbnails (hover scrubs). `title=` a field or `item -> str` names tiles, list rows and the drawer (e.g. a short form of a long published name); the full name stays in the tooltip.
