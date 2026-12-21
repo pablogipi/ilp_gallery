@@ -52,6 +52,7 @@ def _view_class() -> type:
         # drag ---------------------------------------------------------
         def mousePressEvent(self, e: QtGui.QMouseEvent) -> None:
             self._press = e.position().toPoint() if e.button() == QtCore.Qt.MouseButton.LeftButton else None
+            self._finish_gesture()                 # a drag's lost release: start afresh
             super().mousePressEvent(e)
 
         def mouseMoveEvent(self, e: QtGui.QMouseEvent) -> None:
@@ -64,8 +65,19 @@ def _view_class() -> type:
             ):
                 self._press = None
                 self._grid.startDrag()
+                self._finish_gesture()
                 return
             super().mouseMoveEvent(e)
+
+        def _finish_gesture(self) -> None:
+            """End the view's press gesture. QDrag.exec() runs its own event loop and takes
+            the mouse release, so the view never saw it: left as is, its next press carried
+            on the old gesture (a range from the dragged tile, or the old tile again)."""
+            if self.state() != QtWidgets.QAbstractItemView.State.NoState:
+                self.setState(QtWidgets.QAbstractItemView.State.NoState)
+            grabber = QtWidgets.QWidget.mouseGrabber()
+            if grabber is not None and (grabber is self or grabber is self.viewport()):
+                grabber.releaseMouse()
 
         def mouseReleaseEvent(self, e: QtGui.QMouseEvent) -> None:
             self._press = None

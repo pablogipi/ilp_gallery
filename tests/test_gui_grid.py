@@ -206,6 +206,41 @@ def test_mouse_drag_starts_a_drag(app, grid, monkeypatch):
     assert calls == [1]
 
 
+def _drag_out(view, row):
+    """Press a tile and drag it out. QDrag.exec() runs its own event loop and takes the
+    release, so none reaches the view."""
+    vp = view.viewport()
+    at = view.visualRect(view.model().index(row, 0)).center()
+    left, no = QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier
+    for kind, pos, button in ((QtCore.QEvent.Type.MouseButtonPress, at, left),
+                              (QtCore.QEvent.Type.MouseMove, at + QtCore.QPoint(1, 0),     # a real mouse
+                               QtCore.Qt.MouseButton.NoButton),                             # moves a little
+                              (QtCore.QEvent.Type.MouseMove, at + QtCore.QPoint(40, 0),
+                               QtCore.Qt.MouseButton.NoButton)):
+        e = QtGui.QMouseEvent(kind, QtCore.QPointF(pos), vp.mapToGlobal(QtCore.QPointF(pos)), button, left, no)
+        QtWidgets.QApplication.sendEvent(vp, e)
+
+
+def test_a_second_drag_drags_only_its_tile(app, grid, monkeypatch):
+    """Dragging a tile, then another: the second drag is that tile alone, not the range
+    from the first (the view ends the first gesture though its release was lost)."""
+    grid.resize(900, 700)
+    grid.show()
+    QtWidgets.QApplication.processEvents()
+    view = grid.view()
+    assert view.visualRect(view.model().index(2, 0)).isValid()
+    dragged = []
+    grid._no_exec = True
+    real = grid.startDrag
+    monkeypatch.setattr(grid, "startDrag",
+                        lambda: (dragged.append(sorted(i.id for i in grid.gallery.selected_items())), real())[1])
+    _drag_out(view, 0)
+    _drag_out(view, 2)
+    _drag_out(view, 1)
+    assert dragged == [["i0"], ["i2"], ["i1"]]
+    grid.hide()
+
+
 def test_host_is_standalone_here():
     assert current_host() == "standalone"
 
